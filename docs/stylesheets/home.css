@@ -103,8 +103,8 @@
 .hm-msg--bot { background: rgba(255, 255, 255, 0.07); color: #e3eef6; border-bottom-left-radius: 0.2rem; }
 .hm-call {
   font-family: var(--md-code-font-family, monospace); font-size: 0.66rem; line-height: 1.5; color: #c5d8e6;
-  padding: 0.45rem 0.65rem; border-left: 2px solid var(--hm-sky); background: rgba(62, 198, 255, 0.07);
-  border-radius: 0 0.4rem 0.4rem 0; overflow-wrap: anywhere;
+  padding: 0.45rem 0.65rem; border: 1px solid rgba(62, 198, 255, 0.18); background: rgba(62, 198, 255, 0.07);
+  border-radius: 0.4rem; overflow-wrap: anywhere;
 }
 .hm-call b { color: var(--hm-sky); }
 .hm-call q { quotes: '"' '"'; color: #ffd596; }
