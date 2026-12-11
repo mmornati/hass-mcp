@@ -24,42 +24,41 @@ uv run pytest tests/integration/ -v
 uv run pytest tests/integration/ -m integration -v
 ```
 
-### Using Docker Compose (For Development)
+### Using a throwaway Home Assistant (what the CI does)
 
-For testing with a controlled environment:
+A fresh container needs no manual step: `scripts/ci/bootstrap_ha.py` answers the onboarding
+through the API and returns a long-lived token.
 
 ```bash
-# Start Home Assistant test instance
 docker compose -f docker-compose.test.yml up -d
 
-# Wait for HA to be ready (can take 2-3 minutes)
-# Check status with:
-docker compose -f docker-compose.test.yml logs -f --tail=50
-
-# IMPORTANT: Docker HA requires manual setup for now
-# Due to Home Assistant's onboarding process, you need to:
-# 1. Visit http://localhost:18123 in a browser
-# 2. Complete the initial setup wizard
-# 3. Generate a long-lived access token from:
-#    Profile → Long-lived access tokens → Create Token
-# 4. Export the token:
 export HA_URL="http://localhost:18123"
-export HA_TOKEN="your_generated_token"
+export HA_TOKEN="$(uv run python scripts/ci/bootstrap_ha.py --url "$HA_URL")"
 
-# Run integration tests
-uv run pytest tests/integration/ -v
+uv run python scripts/live_read_check.py     # every read path, REST and WebSocket
+uv run python scripts/ci/mcp_smoke.py        # the MCP protocol over stdio
 
-# Cleanup
+# Writes: only against an instance started to be thrown away, on this machine.
+export HA_LIVE_WRITES=throwaway
+uv run python scripts/ci/live_write_check.py
+uv run pytest tests/integration -m integration --no-cov -v
+
 docker compose -f docker-compose.test.yml down -v
 ```
 
-**Note**: The `SKIP_ONBOARDING=1` environment variable only skips the UI wizard but still requires initial authentication setup. For fully automated CI testing, consider using a pre-provisioned token or HA snapshots.
+The same steps run in `.github/workflows/ha-live.yml`: on pull requests against the stable
+release, every night against `stable`, `beta` and `dev`, and for each new Home Assistant
+release reported by Angelia.
+
+**Writes never run against a real instance.** The write checks and the write tests refuse to
+start unless `HA_LIVE_WRITES=throwaway` *and* `HA_URL` points at this machine
+(`scripts/ci/throwaway.py`). With your own Home Assistant in `HA_URL`, only reads run.
 
 ## Test Structure
 
 Integration tests are located in `tests/integration/` and are marked with `@pytest.mark.integration`:
 
-- `test_areas_real.py` - Tests areas API against real HA
+- `test_areas_real.py` - Tests areas API against real HA (reads anywhere, writes on a throwaway instance)
 - More integration test files can be added for other APIs
 
 ## Running Tests

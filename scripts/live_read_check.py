@@ -79,10 +79,15 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
 
     results: list[tuple[str, bool, str]] = []
 
-    async def check(name: str, call) -> object:
+    async def check(name: str, call, unset: str | None = None) -> object:
+        """Record one read. `unset` is the answer of an instance where the thing was never
+        set up, such as a fresh one: the read worked, there is simply nothing to return."""
         try:
             value = await call
             error = failed(value)
+            if error and unset and unset.lower() in error.lower():
+                results.append((name, True, f"not set up on this instance ({error})"))
+                return None
             results.append((name, error is None, error or describe(value)))
             return None if error else value
         except Exception as e:
@@ -175,14 +180,14 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
 
     # Dashboards, backups, updates, repairs, logs, energy.
     await check("dashboards", dashboards.list_dashboards())
-    await check("default dashboard", dashboards.get_dashboard_config())
+    await check("default dashboard", dashboards.get_dashboard_config(), unset="No config found")
     await check("dashboard resources", dashboards.list_resources())
     await check("backups", backups.list_backups())
     await check("updates", updates.list_updates())
     await check("repairs", repairs.list_repairs())
     await check("system log", repairs.get_system_log(limit=5))
     await check("error log", system.get_hass_error_log(lines=5))
-    await check("energy preferences", energy.get_energy_preferences())
+    await check("energy preferences", energy.get_energy_preferences(), unset="No prefs")
 
     await check("assist pipelines", assist.list_pipelines())
     await check("themes", log_levels.get_themes())

@@ -387,6 +387,11 @@ register_tool(mcp, "manage_thing", my_domain.manage_thing, write_actions={"actio
 - `scripts/live_read_check.py` exercises every read path against a real instance with
   read-only mode forced on. Extend it when adding a read. Never test writes against a
   real instance without the owner's explicit agreement.
+- The CI starts a throwaway Home Assistant (`.github/workflows/ha-live.yml`) and runs
+  `live_read_check.py`, `scripts/ci/mcp_smoke.py` (MCP over stdio) and
+  `scripts/ci/live_write_check.py` against it. Writes are only sent when
+  `HA_LIVE_WRITES=throwaway` and `HA_URL` is this machine. Extend the write check when
+  adding a write.
 
 ### 4. Caching Pattern
 
