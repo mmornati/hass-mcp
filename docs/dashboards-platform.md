@@ -120,12 +120,12 @@ list_items(item_type="assist_pipeline")
 manage_item(action="update", item_type="assist_pipeline", item_id="<id>", config={"tts_voice": "..."})
 ```
 
-`update` on a helper changes its settings; `update_helper` changes its value. Helpers
+`update` on a helper changes its settings; `update_helper_tool` changes its value. Helpers
 defined in YAML cannot be changed. Deleting an integration removes its devices and
 entities.
 
 Calendar events are changed with `update_calendar_event_tool` and
-`delete_calendar_event_tool`, using the `uid` returned by `get_calendar_events`.
+`delete_calendar_event_tool`, using the `uid` returned by `get_calendar_events_tool`.
 
 ## Radio networks and log levels
 

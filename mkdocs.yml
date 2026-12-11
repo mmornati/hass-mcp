@@ -1,5 +1,5 @@
-site_name: Hass-MCP Documentation
-site_description: Comprehensive documentation for the Home Assistant Model Context Protocol server
+site_name: Hass-MCP
+site_description: The MCP server for Home Assistant. 50 tools to question, control, debug and configure your home, with a read-only mode that cannot write.
 site_url: https://mmornati.github.io/hass-mcp
 site_author: Hass-MCP Contributors
 
@@ -9,16 +9,19 @@ edit_uri: edit/master/docs/
 
 theme:
   name: material
+  custom_dir: overrides
+  logo: assets/logo.svg
+  favicon: assets/logo.svg
   palette:
     - scheme: default
-      primary: blue
-      accent: blue
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - scheme: slate
-      primary: blue
-      accent: blue
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -51,6 +54,9 @@ markdown_extensions:
       custom_checkbox: true
   - attr_list
   - md_in_html
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
 
 nav:
   - Home: index.md
@@ -60,6 +66,7 @@ nav:
     - Read-Only Mode: read-only.md
     - Protecting Secrets: security.md
   - Tools:
+    - Tool Reference: tools.md
     - Entities: entities.md
     - Automations: automations.md
     - Devices & Areas: devices-areas.md
@@ -113,5 +120,8 @@ plugins:
       enable_creation_date: true
 
 # Page views, counted without cookies on the author's server (see assets/hit.js).
+extra_css:
+  - stylesheets/home.css
+
 extra_javascript:
   - assets/hit.js

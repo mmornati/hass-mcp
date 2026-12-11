@@ -1,151 +1,61 @@
-# Automations Tools
+# Automations
 
-Automation tools allow you to manage Home Assistant automations - list, create, update, enable/disable, trigger, and troubleshoot them.
+List, read, create, change, enable, trigger and debug Home Assistant automations.
 
-## Available Tools
+Automations are handled by the three unified tools, plus three tools of their own.
 
-### `list_automations`
+| To do this | Call |
+|------------|------|
+| List automations | `list_items(item_type="automation")` |
+| Read one automation's configuration | `get_item(item_type="automation", item_id="morning_routine")` |
+| Create | `manage_item(action="create", item_type="automation", config={...})` |
+| Update | `manage_item(action="update", item_type="automation", item_id="...", config={...})` |
+| Delete | `manage_item(action="delete", item_type="automation", item_id="...")` |
+| Enable or disable | `manage_item(action="enable", ...)`, `manage_item(action="disable", ...)` |
+| Run it now | `manage_item(action="trigger", item_type="automation", item_id="...")` |
+| Check a configuration before saving it | `validate_automation_config_tool(config={...})` |
+| See when it ran | `get_automation_execution_log_tool(automation_id="...", hours=24)` |
+| See why it ran, stopped or failed | `get_traces(item_id="automation....")` |
 
-List all automations in your Home Assistant instance.
+`item_id` is the automation ID without the `automation.` prefix.
 
-**Example Usage:**
-```
-User: "Show me all my automations"
-Claude: [Uses list_automations]
-✅ Found 12 automations:
-- Morning Routine (enabled)
-- Night Mode (disabled)
-- Temperature Alert (enabled)
-...
-```
+!!! note "Read-only mode"
+    `manage_item` is hidden when the server runs with `HASS_MCP_READ_ONLY=true`. Listing,
+    reading, validating and tracing still work. See [Read-Only Mode](read-only.md).
 
-### `get_automation_config`
+## Listing and reading
 
-Get the complete configuration of an automation including triggers, conditions, and actions.
-
-**Parameters:**
-- `automation_id` (required): The automation ID (without `automation.` prefix)
-
-**Example Usage:**
-```
-User: "Show me the configuration of the 'Morning Routine' automation"
-Claude: [Uses get_automation_config]
-✅ Morning Routine Configuration:
-   Trigger: Time at 07:00
-   Condition: Workday
-   Actions:
-     - Turn on lights
-     - Adjust thermostat
-```
-
-### `create_automation`
-
-Create a new automation.
-
-**Parameters:**
-- `automation_id` (required): Unique ID for the automation
-- `config` (required): Complete automation configuration (triggers, conditions, actions)
-
-**Example Usage:**
-```
-User: "Create an automation that turns on the lights when motion is detected"
-Claude: [Uses create_automation with appropriate config]
-✅ Automation 'motion_lights' created successfully
-```
-
-### `update_automation`
-
-Update an existing automation's configuration.
-
-**Parameters:**
-- `automation_id` (required): The automation ID to update
-- `config` (required): Updated automation configuration
-
-### `delete_automation`
-
-Delete an automation.
-
-**Parameters:**
-- `automation_id` (required): The automation ID to delete
-
-### `enable_automation` / `disable_automation`
-
-Enable or disable an automation without deleting it.
-
-**Parameters:**
-- `automation_id` (required): The automation ID
-
-**Example Usage:**
-```
-User: "Disable the 'Night Mode' automation"
-Claude: [Uses disable_automation]
-✅ Automation 'Night Mode' disabled
-```
-
-### `trigger_automation`
-
-Manually trigger an automation.
-
-**Parameters:**
-- `automation_id` (required): The automation ID to trigger
-
-**Example Usage:**
-```
-User: "Run the 'Morning Routine' automation now"
-Claude: [Uses trigger_automation]
-✅ Automation 'Morning Routine' triggered successfully
-```
-
-### `get_automation_execution_log`
-
-Get the execution history of an automation.
-
-**Parameters:**
-- `automation_id` (required): The automation ID
-- `limit` (optional): Number of log entries to return (default: 10)
-
-**Example Usage:**
-```
-User: "Show me the last 5 executions of 'Morning Routine'"
-Claude: [Uses get_automation_execution_log]
-✅ Last 5 executions:
-   1. 2025-01-15 07:00:00 - Success
-   2. 2025-01-14 07:00:00 - Success
-...
-```
-
-### `validate_automation_config`
-
-Validate an automation configuration before creating it.
-
-**Parameters:**
-- `config` (required): Automation configuration to validate
-
-## Use Cases
-
-### Automation Management
+`list_items` accepts `search_query` to filter by name and `limit` (default 100).
 
 ```
-"List all disabled automations"
-"Show me the configuration of the 'Vacation Mode' automation"
-"Enable all automations related to lighting"
+User: "Show me the configuration of the Morning Routine automation"
+Claude: [Uses get_item with item_type="automation", item_id="morning_routine"]
+Morning Routine
+  Trigger: time, 07:00
+  Condition: workday
+  Actions: turn on the lights, set the thermostat
 ```
 
-### Creating Automations
+## Creating and changing
+
+`config` is a Home Assistant automation configuration: `alias`, `trigger`, optional
+`condition`, `action`, `mode`.
 
 ```
-"Create an automation that turns on lights when motion is detected at night"
-"Make an automation that alerts me if temperature goes above 25°C"
-"Create a morning routine that gradually increases light brightness"
+User: "Create an automation that turns on the hallway light when motion is detected at night"
+Claude: [Uses validate_automation_config_tool, then manage_item with action="create"]
+Automation "Hallway motion light" created
 ```
 
-### Troubleshooting
+Validating first is worth the extra call: `validate_automation_config_tool` reports the
+missing or malformed keys without changing anything.
 
-```
-"Why is the 'Night Mode' automation not running?"
-"Show me recent failures for 'Temperature Alert'"
-"Validate this automation configuration before creating it"
-```
+## Execution history
+
+`get_automation_execution_log_tool` reads the logbook for one automation.
+
+- `automation_id` (required): the automation ID
+- `hours` (optional): how far back to look, default 24
 
 ## Traces: why did it (not) run?
 
@@ -160,3 +70,16 @@ automation or a script.
 
 Home Assistant keeps the last 5 runs by default, and none for automations defined in YAML
 without an `id`.
+
+## Things to ask
+
+```
+"List the automations that are disabled"
+"Why did the Night Mode automation not run yesterday evening?"
+"Validate this automation, then create it"
+"Which automations could conflict with each other?"
+```
+
+The last one uses `diagnose(type="automation_conflicts")`, described in
+[Statistics & Diagnostics](statistics-diagnostics.md). The guided prompts
+`create_automation` and `debug_automation` are described in [Prompts](prompts.md).

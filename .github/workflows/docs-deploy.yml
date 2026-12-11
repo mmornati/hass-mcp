@@ -8,6 +8,7 @@ name: Deploy Documentation to GitHub Pages
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - 'overrides/**'
       - '.github/workflows/docs-deploy.yml'
   # Pull requests are built by docs-preview.yml.
   workflow_dispatch:

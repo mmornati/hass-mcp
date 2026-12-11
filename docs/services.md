@@ -4,7 +4,7 @@ Service tools allow you to call any Home Assistant service directly, providing l
 
 ## Available Tools
 
-### `call_service`
+### `call_service_tool`
 
 Call any Home Assistant service.
 
@@ -16,11 +16,11 @@ Call any Home Assistant service.
 **Example Usage:**
 ```
 User: "Turn on the living room light at 80% brightness"
-Claude: [Uses call_service]
+Claude: [Uses call_service_tool]
 ✅ Service called successfully
 
 User: "Call the notify.mobile_app service to send a test message"
-Claude: [Uses call_service]
+Claude: [Uses call_service_tool]
 ✅ Notification sent successfully
 ```
 

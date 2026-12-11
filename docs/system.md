@@ -98,29 +98,6 @@ Claude: [Uses get_history]
    ...
 ```
 
-### `domain_summary`
-
-Get a summary of entities in a specific domain.
-
-**Parameters:**
-- `domain` (required): Domain to summarize, e.g., `light`, `sensor`
-
-**Returns:**
-- Total count of entities
-- State distribution
-- Example entities
-- Common attributes
-
-**Example Usage:**
-```
-User: "Summarize all my light entities"
-Claude: [Uses domain_summary]
-💡 Light Domain Summary:
-   - Total Lights: 23
-   - States: on (15), off (8)
-   - Examples: light.living_room, light.kitchen...
-```
-
 ### `restart_ha`
 
 Restart Home Assistant (use with caution).

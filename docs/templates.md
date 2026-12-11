@@ -4,7 +4,7 @@ Test Jinja2 templates in Home Assistant.
 
 ## Available Tools
 
-### `test_template`
+### `test_template_tool`
 
 Test a Jinja2 template.
 
@@ -14,7 +14,7 @@ Test a Jinja2 template.
 **Example Usage:**
 ```
 User: "Test the template: '{{ states('light.living_room') }}'"
-Claude: [Uses test_template]
+Claude: [Uses test_template_tool]
 ✅ Template Result: "on"
 ```
 
