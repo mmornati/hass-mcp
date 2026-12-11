@@ -660,10 +660,17 @@ check_untyped_defs = true
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
 | `test.yml` | push, PR | Run test suite |
-| `validate.yml` | push, PR | Lint, type check, security, coverage |
-| `docker.yml` | push, PR | Build Docker image |
-| `release.yml` | tag push | Publish to Docker Hub, PyPI |
-| `docs-deploy.yml` | push to main | Deploy docs to GitHub Pages |
+| `validate.yml` | push, PR | Lint, type check, security (Bandit is blocking), pre-commit |
+| `ha-live.yml` | PR, nightly, called | Start a real Home Assistant and check reads, MCP over stdio and writes |
+| `angelia-ha-release.yml` | `repository_dispatch` from Angelia | Run `ha-live.yml` against a new Home Assistant release; open an issue on failure |
+| `docker.yml` | push to master, `v*` tag, weekly | Build and push the images; Ichnos skips a build that read nothing changed |
+| `release.yml` | by hand | Check the version, test, tag, release, start the Docker build of the tag |
+| `pypi.yml` | release published | Publish to PyPI |
+| `docs-deploy.yml` | push to master | Deploy docs to GitHub Pages |
+
+Third-party actions are pinned to a commit; Dependabot (`.github/dependabot.yml`) moves
+the pins. On the default branch, Ichnos (`mmornati/ichnos`) skips the jobs that already
+passed in the pull request on the same files.
 
 ### CI Requirements Before Merge
 
@@ -671,7 +678,8 @@ check_untyped_defs = true
 2. ✅ No lint errors (Ruff)
 3. ✅ Pre-commit hooks pass
 4. ⚠️ Type check (non-blocking currently)
-5. ✅ Security scan passes
+5. ✅ Security scan passes (blocking)
+6. ✅ Live check against a real Home Assistant passes
 
 ---
 
