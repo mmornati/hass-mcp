@@ -187,7 +187,7 @@ async def call_service(domain, service, data=None, return_response=False):
 - A backend error during `get`, `set`, `delete` or `invalidate` is logged as a warning. The call continues without the cache.
 - If the configured backend cannot be created (package missing, cache directory not writable, unknown backend name), the memory backend is used and a warning is logged.
 - If the Redis server cannot be reached when the cache is first used, the memory backend is used and one warning is logged (`Redis cache backend unavailable (...). Falling back to memory backend.`). The server does not try Redis again until it is restarted.
-- If the Redis server goes away later, the Redis backend stays selected. Every lookup is then a miss with a warning in the log, and every call goes to Home Assistant.
+- If the Redis server stops answering later, the Redis backend stays selected: the server waits at most 2 seconds for it, logs `Redis does not answer`, and skips the cache for 30 seconds: calls go straight to Home Assistant. It then tries Redis again, and caching resumes by itself when the server is back.
 - With `HASS_MCP_CACHE_ENABLED=false`, every cache operation does nothing.
 
 ## Interaction with Other Features
