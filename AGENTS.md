@@ -155,39 +155,21 @@ hass-mcp/
 
 ### Three-Layer Architecture
 
+```mermaid
+flowchart TD
+    client(["MCP client (Claude)"])
+    tools["Tools layer: app/tools/<br/>thin wrappers around API functions<br/>registered in server.py with register_tool<br/>wrapped by async_handler, which redacts results"]
+    api["API layer: app/api/<br/>business logic for Home Assistant<br/>caching decorators, structured results"]
+    core["Core layer: app/core/<br/>HTTP and WebSocket clients, request guards<br/>errors, types, cache, home graph, entity search"]
+    ha(["Home Assistant"])
+    client -- "MCP protocol" --> tools
+    tools --> api
+    api --> core
+    core -- "REST and WebSocket" --> ha
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                     MCP Client (Claude)                      │
-└─────────────────────────┬───────────────────────────────────┘
-                          │ MCP Protocol
-┌─────────────────────────▼───────────────────────────────────┐
-│                    Tools Layer (app/tools/)                  │
-│  • Thin wrappers around API functions                        │
-│  • Registered with MCP server in server.py                   │
-│  • Use async_handler decorator                               │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────────┐
-│                     API Layer (app/api/)                     │
-│  • Business logic for Home Assistant interactions            │
-│  • Inherit from BaseAPI                                      │
-│  • Use caching decorators                                    │
-│  • Return structured data                                    │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────────┐
-│                    Core Layer (app/core/)                    │
-│  • HTTP client management                                    │
-│  • Error handling                                            │
-│  • Type definitions                                          │
-│  • Caching system                                            │
-│  • Vector database                                           │
-└─────────────────────────┬───────────────────────────────────┘
-                          │ HTTP/REST API
-┌─────────────────────────▼───────────────────────────────────┐
-│                    Home Assistant                            │
-└─────────────────────────────────────────────────────────────┘
-```
+
+The same path as an animated figure: `docs/assets/flows/request.dav`
+(exported with `make diagrams`, shown in `docs/architecture.md`).
 
 ### Unified Tools Architecture
 
