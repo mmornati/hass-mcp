@@ -5,6 +5,10 @@ on:
     branches:
       - main
       - master
+    # A release tag pushed by hand. The Release workflow starts this one by workflow_dispatch
+    # on the tag instead, because a tag it creates itself triggers nothing.
+    tags:
+      - 'v*'
     paths-ignore:
       - 'docs/**'
       - 'mkdocs.yml'
@@ -39,11 +43,12 @@ jobs:
     outputs:
       skip: ${{ steps.ichnos.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - id: ichnos
-        if: github.event_name == 'push'
+        # A release tag, the weekly build and a build started by hand skip nothing.
+        if: github.event_name == 'push' && github.ref_type == 'branch'
         continue-on-error: true
         uses: mmornati/ichnos@v0
         with:
@@ -73,7 +78,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -107,7 +112,7 @@ jobs:
       - name: Docker meta
         if: steps.todo.outputs.build == 'true'
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
         with:
           images: ${{ env.DOCKER_IMAGE }}
           tags: |
@@ -126,19 +131,17 @@ jobs:
 
       - name: Login to Docker Hub
         if: steps.todo.outputs.build == 'true'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up QEMU
         if: steps.todo.outputs.build == 'true'
-        uses: docker/setup-qemu-action@v3
-
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
       - name: Set up Docker Buildx
         if: steps.todo.outputs.build == 'true'
-        uses: docker/setup-buildx-action@v3
-
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: Prepare tags with suffix
         if: steps.todo.outputs.build == 'true'
         id: tags
@@ -156,7 +159,7 @@ jobs:
 
       - name: Build and push ${{ matrix.name }}
         if: steps.todo.outputs.build == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ./${{ matrix.dockerfile }}
@@ -185,7 +188,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: mmornati/ichnos@v0
         continue-on-error: true
         with:

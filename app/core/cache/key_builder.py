@@ -87,7 +87,7 @@ class CacheKeyBuilder:
         # Convert to JSON string for consistent hashing
         json_str = json.dumps(value, sort_keys=True)
         # Generate MD5 hash
-        return hashlib.md5(json_str.encode()).hexdigest()
+        return hashlib.md5(json_str.encode(), usedforsecurity=False).hexdigest()
 
     @staticmethod
     def normalize_params(params: dict[str, Any] | None) -> dict[str, Any]:

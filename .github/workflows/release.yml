@@ -1,57 +1,83 @@
 name: Release
 
+# Started by hand with a version. It checks the version, runs the tests and the live
+# check against Home Assistant, then creates the tag and the GitHub release and starts
+# the Docker build for that tag.
+#
+# A tag created with the workflow's own token starts no other workflow, which is why the
+# Docker build is started explicitly here rather than left to the push of the tag.
+
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release"
+        description: "Version to release, as vX.Y.Z; pyproject.toml must already hold X.Y.Z"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
+  check:
+    name: Check the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Version format, package version and tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version format. Use vX.Y.Z (e.g. v1.2.3)."
+            exit 1
+          fi
+          PACKAGE="v$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
+          if [ "$PACKAGE" != "$VERSION" ]; then
+            echo "::error::pyproject.toml holds $PACKAGE: set its version to ${VERSION#v} first."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" > /dev/null; then
+            echo "::error::The tag $VERSION already exists."
+            exit 1
+          fi
+
   test:
+    needs: check
     uses: ./.github/workflows/test.yml
 
-  create-release:
-    needs: test
+  live:
+    needs: check
+    uses: ./.github/workflows/ha-live.yml
+    with:
+      ha-version: stable
+
+  release:
+    name: Tag, release and start the Docker build
+    needs: [check, test, live]
     runs-on: ubuntu-latest
-
+    permissions:
+      contents: write
+      actions: write
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Validate version format
-        run: |
-          echo "${{ github.event.inputs.version }}" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || {
-            echo "Invalid version format. Use vX.Y.Z (e.g., v1.2.3)."
-            exit 1
-          }
-
-      - name: Configure Git
-        run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-
-      - name: Create and push Git tag
-        run: |
-          git tag ${{ github.event.inputs.version }}
-          git push origin ${{ github.event.inputs.version }}
-
-      - name: Create GitHub Release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Create the tag and the GitHub release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
-          gh release create ${{ github.event.inputs.version }} \
-            --title "${{ github.event.inputs.version }}" \
-            --generate-notes \
-            --draft=false
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
 
-      - name: Trigger PyPI Publish
-        run: |
-          echo "PyPI publish will be triggered by the release event"
-
-      - name: Trigger Docker Build
-        run: |
-          echo "Docker build will be triggered by the tag push"
+      - name: Start the Docker build of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh workflow run docker.yml --ref "$VERSION"
