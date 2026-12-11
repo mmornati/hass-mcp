@@ -26,9 +26,7 @@ class TestTemplatesAPI:
         # Mock response
         mock_response = MagicMock()
         mock_response.status_code = 200
-        mock_response.json = MagicMock(
-            return_value={"result": "on", "listeners": {"all": True, "domains": [], "entities": []}}
-        )
+        mock_response.text = "on"
         mock_response.raise_for_status = MagicMock()
 
         mock_httpx_client.post = AsyncMock(return_value=mock_response)
@@ -39,7 +37,7 @@ class TestTemplatesAPI:
         # Assertions
         assert isinstance(result, dict)
         assert result["result"] == "on"
-        assert "listeners" in result
+        assert set(result) == {"result"}
         mock_httpx_client.post.assert_called_once()
 
         # Verify correct URL and payload
@@ -53,12 +51,7 @@ class TestTemplatesAPI:
         # Mock response
         mock_response = MagicMock()
         mock_response.status_code = 200
-        mock_response.json = MagicMock(
-            return_value={
-                "result": "22.5",
-                "listeners": {"all": False, "domains": [], "entities": ["sensor.temperature"]},
-            }
-        )
+        mock_response.text = "22.5"
         mock_response.raise_for_status = MagicMock()
 
         mock_httpx_client.post = AsyncMock(return_value=mock_response)
@@ -70,7 +63,6 @@ class TestTemplatesAPI:
         # Assertions
         assert isinstance(result, dict)
         assert result["result"] == "22.5"
-        assert result["listeners"]["entities"] == ["sensor.temperature"]
         mock_httpx_client.post.assert_called_once()
 
         # Verify correct URL and payload
@@ -78,7 +70,7 @@ class TestTemplatesAPI:
         assert call_args[0][0] == "http://localhost:8123/api/template"
         assert call_args[1]["json"] == {
             "template": "{{ states('sensor.temperature') }}",
-            "entity_id": entity_context,
+            "variables": entity_context,
         }
 
     @pytest.mark.asyncio
@@ -144,16 +136,7 @@ class TestTemplatesAPI:
         # Mock response
         mock_response = MagicMock()
         mock_response.status_code = 200
-        mock_response.json = MagicMock(
-            return_value={
-                "result": "Living Room is on",
-                "listeners": {
-                    "all": False,
-                    "domains": ["light"],
-                    "entities": ["light.living_room", "sensor.motion"],
-                },
-            }
-        )
+        mock_response.text = "Living Room is on"
         mock_response.raise_for_status = MagicMock()
 
         mock_httpx_client.post = AsyncMock(return_value=mock_response)
@@ -167,7 +150,6 @@ class TestTemplatesAPI:
         # Assertions
         assert isinstance(result, dict)
         assert result["result"] == "Living Room is on"
-        assert len(result["listeners"]["entities"]) == 2
         mock_httpx_client.post.assert_called_once()
 
         # Verify correct payload
@@ -196,3 +178,101 @@ class TestTemplatesAPI:
         call_args = mock_httpx_client.post.call_args
         assert "entity_id" not in call_args[1]["json"]
         assert call_args[1]["json"] == {"template": "{{ 'test' }}"}
+
+
+class TestRenderedText:
+    """Home Assistant answers /api/template with the rendered text, not with JSON."""
+
+    @pytest.fixture(autouse=True)
+    def mock_config(self):
+        with patch("app.core.decorators.HA_TOKEN", "test_token"):
+            yield
+
+    async def _render(self, client, text, status=200, json_body=None):
+        response = MagicMock(status_code=status, text=text)
+        if json_body is None:
+            response.json.side_effect = ValueError("not JSON")
+        else:
+            response.json.return_value = json_body
+        client.post = AsyncMock(return_value=response)
+        return await test_template("{{ anything }}")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("text", ["4786", "on", "[1, 2]", "{'a': 1}", "Living Room is on", ""])
+    async def test_any_rendering_is_returned_as_text(self, mock_httpx_client, text):
+        """Numbers and lists used to fail the tool; plain words raised a JSON error."""
+        result = await self._render(mock_httpx_client, text)
+        assert result == {"result": text}
+
+    @pytest.mark.asyncio
+    async def test_invalid_template_reports_the_reason(self, mock_httpx_client):
+        result = await self._render(
+            mock_httpx_client,
+            '{"message": "Error rendering template: no filter named x"}',
+            status=400,
+            json_body={"message": "Error rendering template: no filter named x"},
+        )
+        assert result["error"] == "Error rendering template: no filter named x"
+        assert result["template"] == "{{ anything }}"
+
+    @pytest.mark.asyncio
+    async def test_invalid_template_with_a_plain_text_reason(self, mock_httpx_client):
+        result = await self._render(mock_httpx_client, "Bad template", status=400)
+        assert result["error"] == "Bad template"
+
+    @pytest.mark.asyncio
+    async def test_credentials_in_the_rendered_text_are_removed(self, mock_httpx_client):
+        token = "ab12" * 16
+        text = "[{'access_token': '" + token + "', 'friendly_name': 'Porte'}]"
+        result = await self._render(mock_httpx_client, text)
+        assert token not in result["result"]
+        assert "Porte" in result["result"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[{'api_key': 'short-key-1', 'friendly_name': 'Porte'}]",
+            '[{"password": "hunter2", "friendly_name": "Porte"}]',
+            "{'pin_code': 1234, 'friendly_name': 'Porte'}",
+            "password = hunter2, friendly_name = Porte",
+        ],
+    )
+    async def test_short_credentials_are_removed_by_their_key(self, mock_httpx_client, text):
+        """Too short for the random-value scrub: only the key says it is a credential."""
+        result = await self._render(mock_httpx_client, text)
+        for secret in ("short-key-1", "hunter2", "1234"):
+            assert secret not in result["result"]
+        assert "Porte" in result["result"]
+
+    @pytest.mark.asyncio
+    async def test_ordinary_keys_are_kept(self, mock_httpx_client):
+        text = "{'friendly_name': 'Salon', 'brightness': 128, 'key_fob': 'left', 'on': True}"
+        assert (await self._render(mock_httpx_client, text))["result"] == text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "variables",
+        [
+            {"name": "access_token"},
+            {"names": ["friendly_name", "entity_picture"]},
+            {"access_token": "x"},
+            {"nested": {"deep": "api_key"}},
+            {"name": "access" + "\\x5ftoken"},
+        ],
+    )
+    async def test_a_variable_cannot_carry_a_credential_name(self, mock_httpx_client, variables):
+        mock_httpx_client.post = AsyncMock()
+        result = await test_template("{{ state_attr('camera.porte', name) }}", variables)
+        assert "Refused" in result["error"]
+        mock_httpx_client.post.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_ordinary_variables_are_sent(self, mock_httpx_client):
+        response = MagicMock(status_code=200, text="on")
+        mock_httpx_client.post = AsyncMock(return_value=response)
+        result = await test_template("{{ states(entity_id) }}", {"entity_id": "light.salon"})
+        assert result == {"result": "on"}
+        assert mock_httpx_client.post.call_args[1]["json"]["variables"] == {
+            "entity_id": "light.salon"
+        }

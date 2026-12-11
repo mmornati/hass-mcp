@@ -71,7 +71,7 @@ class TestTool:
     @pytest.mark.asyncio
     async def test_result_is_scrubbed(self, mock_httpx_client):
         response = MagicMock(status_code=200)
-        response.json.return_value = {"result": "{'x': '" + "ab" * 32 + "'}"}
+        response.text = "{'x': '" + "ab" * 32 + "'}"
         mock_httpx_client.post.return_value = response
         with (
             patch("app.api.templates.get_client", return_value=mock_httpx_client),
