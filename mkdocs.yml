@@ -1,5 +1,5 @@
 site_name: Hass-MCP
-site_description: The MCP server for Home Assistant. 50 tools to question, control, debug and configure your home, with a read-only mode that cannot write.
+site_description: The MCP server for Home Assistant. 52 tools to question, control, debug and configure your home, with a read-only mode that cannot write.
 site_url: https://mmornati.github.io/hass-mcp
 site_author: Hass-MCP Contributors
 

@@ -617,32 +617,11 @@ results = await semantic_search(
 
 For more details, see the [Query Intent Classification Guide](vectordb-classification.md).
 
-## Query History and Learning
+## Entity Search Tool
 
-## Enhanced Entity Search Tool
-
-### MCP Tool Integration
-
-The semantic search functionality is available as an MCP tool:
-
-```python
-# Use semantic_search_entities_tool via MCP
-result = await semantic_search_entities_tool(
-    query="living room lights",
-    domain="light",
-    area_id="living_room",
-    limit=10,
-    similarity_threshold=0.7,
-    search_mode="hybrid",
-)
-```
-
-The tool supports three search modes:
-- **semantic**: Pure semantic search
-- **keyword**: Pure keyword search (fallback)
-- **hybrid**: Combines both (default)
-
-For more details, see the [Entities Tools Documentation](entities.md#semantic_search_entities_tool).
+Search is exposed through `search_entities` (`search_mode="hybrid"` or `"semantic"`),
+and the index through `manage_search_index`. See
+[Home Graph and Entity Search](home-search.md).
 
 ## Natural Language Query Processing
 

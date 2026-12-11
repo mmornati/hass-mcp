@@ -3,7 +3,7 @@
 Every tool the server exposes, with what it reads or changes. The names are the ones your
 MCP client sees.
 
-**50 tools.** 27 only read, 16 only write, 7 do both depending on the action. In
+**52 tools.** 29 only read, 16 only write, 7 do both depending on the action. In
 [read-only mode](read-only.md) the write tools are hidden and the write actions refused.
 
 :material-eye-outline: reads &nbsp;·&nbsp; :material-pencil-outline: writes &nbsp;·&nbsp;
@@ -14,13 +14,15 @@ MCP client sees.
 | Tool | | What it does |
 |------|---|--------------|
 | `get_entity` | :material-eye-outline: | State and attributes of one entity, with optional field filtering |
-| `search_entities` | :material-eye-outline: | Find entities by words, by domain, or by meaning when the vector database is on |
-| `get_entity_suggestions_tool` | :material-eye-outline: | Entities related to another one |
+| `search_entities` | :material-eye-outline: | Find entities by exact text, by domain, or from a description in French, English or Italian ("lumière du salon"); also by meaning when the vector index is installed |
+| `get_home_structure` | :material-eye-outline: | Floors, the areas of each floor, and the devices and entities of an area |
+| `get_entity_suggestions_tool` | :material-eye-outline: | Entities related to another one: same device, same area, same kind in other rooms |
+| `manage_search_index` | :material-eye-outline: | Status of the optional vector index of the search; sync or rebuild it (local to the server, changes nothing in Home Assistant) |
 | `process_natural_language_query` | :material-eye-outline: | Split a sentence into the entities, action and parameters it names |
 | `generate_entity_description` | :material-eye-outline: | A plain-language description of one or several entities |
 | `entity_action` | :material-pencil-outline: | Turn an entity on or off, or toggle it |
 
-More: [Entities](entities.md), [Semantic search](vectordb.md).
+More: [Entities](entities.md), [Home graph and entity search](home-search.md).
 
 ## Automations, scripts, scenes and everything Home Assistant lets you configure
 
