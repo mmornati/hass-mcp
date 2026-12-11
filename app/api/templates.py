@@ -70,6 +70,18 @@ def check_template(template_string: str) -> str | None:
     return None
 
 
+def _clean(text: str) -> str:
+    """Remove credentials from text coming back from Home Assistant.
+
+    Text has no keys for the redaction to go by, so long random values are removed
+    and the key rule is applied to the printed "key: value" pairs.
+    """
+    cleaned = str(scrub_template_result(text))
+    if template_mode() != "unrestricted":
+        cleaned = redact_keyed_text(cleaned)
+    return cleaned
+
+
 def _flatten(value: Any) -> list[str]:
     """Every key and value of the template variables, as strings."""
     if isinstance(value, dict):
@@ -180,13 +192,12 @@ async def test_template(  # noqa: PT001 (function name not matching pytest namin
 
     if response.status_code == 400:
         # Home Assistant answers 400 with the reason when the template is invalid.
-        return {"error": _error_message(response), "template": template_string}
+        # The reason can quote a value ("float got invalid input '<token>'"): it is
+        # cleaned like a rendered result.
+        return {"error": _clean(_error_message(response)), "template": template_string}
 
     response.raise_for_status()
     # The REST API answers with the rendered text, not with JSON.
     # Text has no keys for the redaction to go by, so the key rule is applied to
     # the printed "key: value" pairs as well.
-    rendered = scrub_template_result(response.text)
-    if template_mode() != "unrestricted":
-        rendered = redact_keyed_text(rendered)
-    return cast(dict[str, Any], redact({"result": rendered}))
+    return cast(dict[str, Any], redact({"result": _clean(response.text)}))

@@ -160,6 +160,20 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
             or f"{len(secret_domains)} domains, {rendered} characters, {len(leaked)} credentials",
         )
     )
+    # A failing conversion makes Home Assistant quote the value in its error.
+    quoted = []
+    for name in secret_domains:
+        failing = await test_template(
+            f"{{{{ (states.{name} | list)[0].attributes.values() | list | first | float }}}}"
+        )
+        quoted += [value for value in secrets_found if value[:24] in json.dumps(redact(failing))]
+    results.append(
+        (
+            "template error quotes no credential",
+            not quoted,
+            f"{len(secret_domains)} domains, {len(quoted)} credentials in errors",
+        )
+    )
     count = await test_template("{{ states | count }}")
     results.append(
         (

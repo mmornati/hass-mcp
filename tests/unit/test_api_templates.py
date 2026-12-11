@@ -276,3 +276,23 @@ class TestRenderedText:
         assert mock_httpx_client.post.call_args[1]["json"]["variables"] == {
             "entity_id": "light.salon"
         }
+
+    @pytest.mark.asyncio
+    async def test_credentials_quoted_in_an_error_are_removed(self, mock_httpx_client):
+        """Home Assistant quotes the offending value: float got invalid input '<token>'."""
+        token = "ab12" * 16
+        message = f"ValueError: Template error: float got invalid input '{token}'"
+        result = await self._render(
+            mock_httpx_client, message, status=400, json_body={"message": message}
+        )
+        assert token not in result["error"]
+        assert "float got invalid input" in result["error"]
+
+    @pytest.mark.asyncio
+    async def test_short_credentials_in_an_error_are_removed_by_their_key(self, mock_httpx_client):
+        message = "UndefinedError: {'password': 'hunter2', 'friendly_name': 'Porte'} has no x"
+        result = await self._render(
+            mock_httpx_client, message, status=400, json_body={"message": message}
+        )
+        assert "hunter2" not in result["error"]
+        assert "Porte" in result["error"]
