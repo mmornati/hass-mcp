@@ -227,3 +227,52 @@ class TestRenderedText:
         result = await self._render(mock_httpx_client, text)
         assert token not in result["result"]
         assert "Porte" in result["result"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[{'api_key': 'short-key-1', 'friendly_name': 'Porte'}]",
+            '[{"password": "hunter2", "friendly_name": "Porte"}]',
+            "{'pin_code': 1234, 'friendly_name': 'Porte'}",
+            "password = hunter2, friendly_name = Porte",
+        ],
+    )
+    async def test_short_credentials_are_removed_by_their_key(self, mock_httpx_client, text):
+        """Too short for the random-value scrub: only the key says it is a credential."""
+        result = await self._render(mock_httpx_client, text)
+        for secret in ("short-key-1", "hunter2", "1234"):
+            assert secret not in result["result"]
+        assert "Porte" in result["result"]
+
+    @pytest.mark.asyncio
+    async def test_ordinary_keys_are_kept(self, mock_httpx_client):
+        text = "{'friendly_name': 'Salon', 'brightness': 128, 'key_fob': 'left', 'on': True}"
+        assert (await self._render(mock_httpx_client, text))["result"] == text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "variables",
+        [
+            {"name": "access_token"},
+            {"names": ["friendly_name", "entity_picture"]},
+            {"access_token": "x"},
+            {"nested": {"deep": "api_key"}},
+            {"name": "access" + "\\x5ftoken"},
+        ],
+    )
+    async def test_a_variable_cannot_carry_a_credential_name(self, mock_httpx_client, variables):
+        mock_httpx_client.post = AsyncMock()
+        result = await test_template("{{ state_attr('camera.porte', name) }}", variables)
+        assert "Refused" in result["error"]
+        mock_httpx_client.post.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_ordinary_variables_are_sent(self, mock_httpx_client):
+        response = MagicMock(status_code=200, text="on")
+        mock_httpx_client.post = AsyncMock(return_value=response)
+        result = await test_template("{{ states(entity_id) }}", {"entity_id": "light.salon"})
+        assert result == {"result": "on"}
+        assert mock_httpx_client.post.call_args[1]["json"]["variables"] == {
+            "entity_id": "light.salon"
+        }

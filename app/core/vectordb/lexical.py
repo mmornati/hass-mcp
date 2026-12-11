@@ -178,6 +178,9 @@ STOPWORDS = frozenset(
         "toutes",
         "tous",
         "tout",
+        "qu",
+        "fait",
+        "faire",
         "ya",
         "there",
     ]

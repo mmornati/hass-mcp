@@ -32,6 +32,7 @@ class TestText:
 
     def test_stopwords_are_dropped(self):
         assert query_terms("allume la lumière de la cuisine") == ["lumiere", "cuisine"]
+        assert query_terms("où est-ce qu'il fait froid") == ["froid"]
 
     def test_compound_expressions_become_one_term(self):
         assert query_terms("living room") == ["livingroom"]

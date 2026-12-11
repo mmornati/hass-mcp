@@ -11,7 +11,7 @@ from typing import Any, cast
 from app.config import HA_URL, get_ha_headers
 from app.core import get_client
 from app.core.decorators import handle_api_errors
-from app.core.redact import REDACTED, redact
+from app.core.redact import REDACTED, redact, redact_keyed_text
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,15 @@ def check_template(template_string: str) -> str | None:
             "(HASS_MCP_TEMPLATES=restricted)."
         )
     return None
+
+
+def _flatten(value: Any) -> list[str]:
+    """Every key and value of the template variables, as strings."""
+    if isinstance(value, dict):
+        return [part for k, v in value.items() for part in (str(k), *_flatten(v))]
+    if isinstance(value, (list, tuple, set)):
+        return [part for item in value for part in _flatten(item)]
+    return [str(value)]
 
 
 def _error_message(response: Any) -> str:
@@ -141,6 +150,10 @@ async def test_template(  # noqa: PT001 (function name not matching pytest namin
         - Use for debugging automation conditions
     """
     refusal = check_template(template_string)
+    if not refusal and entity_context:
+        # A variable is part of the template: {{ state_attr(x, name) }} with
+        # name="access_token" reads the same attribute as writing it in full.
+        refusal = check_template(" ".join(_flatten(entity_context)))
     if refusal:
         return {"error": refusal}
 
@@ -171,4 +184,9 @@ async def test_template(  # noqa: PT001 (function name not matching pytest namin
 
     response.raise_for_status()
     # The REST API answers with the rendered text, not with JSON.
-    return cast(dict[str, Any], redact({"result": scrub_template_result(response.text)}))
+    # Text has no keys for the redaction to go by, so the key rule is applied to
+    # the printed "key: value" pairs as well.
+    rendered = scrub_template_result(response.text)
+    if template_mode() != "unrestricted":
+        rendered = redact_keyed_text(rendered)
+    return cast(dict[str, Any], redact({"result": rendered}))

@@ -263,6 +263,39 @@ def redact_text(text: str) -> str:
     return text
 
 
+# A key and its value as they appear in printed structures (JSON, Python repr, YAML):
+#   "access_token": "abc"   'pin': 1234   password = hunter2
+_KEYED_VALUE = re.compile(
+    r"""(?P<key>(?P<kq>['"])[^'"\n]{1,80}(?P=kq)|[A-Za-z_][A-Za-z0-9_.-]{0,79})"""
+    r"""(?P<sep>\s*[:=]\s*)"""
+    r"""(?P<value>(?P<vq>['"])(?:\\.|(?!(?P=vq)).)*(?P=vq)|[^\s,}\])'"]+)"""
+)
+
+
+def redact_keyed_text(text: str) -> str:
+    """Replace the values of credential keys inside printed structures.
+
+    ``redact`` decides by key name, which needs a dictionary. A rendered template or a
+    log line is text: this applies the same key rule (``is_secret_key``) to every
+    ``key: value`` or ``key = value`` pair found in it.
+
+    Args:
+        text: Text that may hold a printed dictionary.
+    """
+    if not is_enabled() or not text:
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        key = match.group("key").strip("'\"")
+        value = match.group("value")
+        if not is_secret_key(key) or value in ("True", "False", "true", "false", "None", "null"):
+            return match.group(0)
+        quote = match.group("vq") or ""
+        return f"{match.group('key')}{match.group('sep')}{quote}{REDACTED}{quote}"
+
+    return _KEYED_VALUE.sub(replace, text)
+
+
 def _redact_value(value: Any, key: str, secret: bool, location: bool) -> Any:
     secret = secret or (
         bool(key) and (is_secret_key(key) or (location and key.lower() in _LOCATION_KEYS))
