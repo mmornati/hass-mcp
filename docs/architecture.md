@@ -26,10 +26,10 @@ at a time and read each message. The home, the entities and the values are an il
 flowchart TD
     client(["MCP client<br/>Claude, Cursor, ..."])
     subgraph server["Hass-MCP"]
-        tools["Tools<br/><code>app/tools</code><br/>thin wrappers, each registered as a read or a write"]
-        api["API layer<br/><code>app/api</code><br/>one module per Home Assistant domain"]
+        tools["Tools<br/>app/tools<br/>thin wrappers, each registered as a read or a write"]
+        api["API layer<br/>app/api<br/>one module per Home Assistant domain"]
         cache[("Cache<br/>memory, Redis or file")]
-        graph[("Home graph<br/>floor, area, device, entity")]
+        hg[("Home graph<br/>floor, area, device, entity")]
         guards["Request guards<br/>endpoint allowlist, read-only allowlist"]
         redact["Redaction<br/>credentials removed from every result"]
     end
@@ -40,7 +40,7 @@ flowchart TD
     client -- "MCP over stdio" --> tools
     tools --> api
     api <--> cache
-    api <--> graph
+    api <--> hg
     api --> guards
     guards -- "HTTP" --> rest
     guards -- "WebSocket" --> ws

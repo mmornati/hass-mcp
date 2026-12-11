@@ -2,100 +2,149 @@
 
 ## Overview
 
-The Hass-MCP caching system automatically reduces API calls to Home Assistant by intelligently caching data. This guide explains how caching works, what is cached, and how to monitor and troubleshoot cache performance.
+Hass-MCP keeps the answers to some Home Assistant reads for a short time, so that repeated questions do not cause repeated requests. This guide explains what is cached, for how long, what clears it, and how to read the cache statistics.
 
 ## How Caching Works
 
-The caching system is **transparent** and **automatic**:
+Caching needs no action from the user or the AI assistant:
 
-1. **First call**: API function fetches data from Home Assistant and caches it
-2. **Subsequent calls**: API function returns cached data (if not expired)
-3. **After TTL expires**: Cache entry expires and fresh data is fetched
-4. **On mutations**: Cache is automatically invalidated when data changes
+1. **First call**: the function reads from Home Assistant and stores the answer.
+2. **Later calls with the same arguments**: the stored answer is returned, until its TTL ends.
+3. **After the TTL**: the next call reads from Home Assistant again.
+4. **On a change made through Hass-MCP**: the related entries are deleted at once.
 
 ### Example Flow
 
+```mermaid
+sequenceDiagram
+    actor U as You
+    participant M as Hass-MCP
+    participant C as Cache
+    participant H as Home Assistant
+    U->>M: What's the state of the living room light?
+    M->>C: look up
+    C-->>M: miss
+    M->>H: read the state
+    H-->>M: on
+    M->>C: store for 1 minute
+    M-->>U: on
+    U->>M: Same question, within the minute
+    M->>C: look up
+    C-->>M: hit
+    M-->>U: on (no request to Home Assistant)
+    U->>M: Turn off the living room light
+    M->>H: call light.turn_off
+    M->>C: clear the cached entity states
+    U->>M: What's its state now?
+    M->>C: look up
+    C-->>M: miss
+    M->>H: read the state
+    H-->>M: off
+    M-->>U: off
 ```
-User: "What's the state of the living room light?"
-  ↓
-First call: Cache miss → Fetch from HA → Cache result (TTL: 1 min)
-  ↓
-Return: "on"
 
-User: "What's the state of the living room light?" (within 1 min)
-  ↓
-Second call: Cache hit → Return cached value
-  ↓
-Return: "on" (from cache, no HA API call)
-
-User: "Turn off the living room light"
-  ↓
-Action: Turn off light → Invalidate cache → Update HA
-  ↓
-Next call: Cache miss → Fetch fresh state → Cache result
-  ↓
-Return: "off"
-```
+This holds for the state of one entity. A cached entity *list* is not cleared by a service
+call: see [What clears the cache](#what-clears-the-cache).
 
 ## What is Cached
 
-### Cached Data (with TTL)
+Only the functions listed here are cached. The name in the last column is the Python function in `app/api/`.
 
-The following data is automatically cached:
+### Very Long TTL (1 hour)
 
-#### Very Long TTL (1 hour)
-- **Areas**: Area list and configuration
-- **Zones**: Zone list and configuration
-- **Blueprints**: Blueprint list and configuration
-- **System Config**: Home Assistant core configuration
-- **HA Version**: Home Assistant version
+| Data | Function |
+|------|----------|
+| Home Assistant version | `system.get_hass_version` |
+| Core configuration | `system.get_core_config` |
+| Loaded components | `system.get_components` |
+| Area list | `areas.get_areas` |
+| Floors | `floors.get_floors`, `floors.get_floor` |
+| Labels | `labels.get_labels`, `labels.get_label` |
+| Zones | `zones.list_zones` |
+| Blueprints | `blueprints.list_blueprints`, `blueprints.get_blueprint` |
 
-#### Long TTL (30 minutes)
-- **Entities Metadata**: Entity list and metadata (without state)
-- **Automations**: Automation list and configuration
-- **Scripts**: Script list and configuration
-- **Scenes**: Scene list and configuration
-- **Devices**: Device list and details
-- **Helpers**: Helper list and configuration
-- **Tags**: Tag list
+### Long TTL (30 minutes)
 
-#### Medium TTL (5 minutes)
-- **Integrations**: Integration list and configuration
-- **Device Statistics**: Device statistics
-- **Area Entities**: Entities in an area
+| Data | Function |
+|------|----------|
+| Automation list and configuration | `automations.get_automations`, `automations.get_automation_config` |
+| Script list and configuration | `scripts.get_scripts`, `scripts.get_script_config` |
+| Scene list and configuration | `scenes.get_scenes`, `scenes.get_scene_config` |
+| Device list and details | `devices.get_devices`, `devices.get_device_details` |
+| Helper list | `helpers.list_helpers` |
+| Tag list | `tags.list_tags` |
+| Entity lists in lean form | `entities.get_entities` with `lean=True` and no `fields` |
 
-#### Short TTL (1 minute)
-- **Entity States**: Current state of entities
-- **Entity Lists with State**: Entity lists including state information
-- **Domain Summaries**: Domain summaries with state information
+### Medium TTL (5 minutes)
+
+| Data | Function |
+|------|----------|
+| Integration list and one config entry | `integrations.get_integrations`, `integrations.get_integration_config` |
+| Device statistics | `devices.get_device_statistics` |
+| Entities of an area | `areas.get_area_entities` |
+| Entity registry and device registry | `entity_registry.list_entity_registry`, `entity_registry.list_device_registry` |
+| Dashboard list | `dashboards.list_dashboards` |
+
+### Short TTL (1 minute)
+
+| Data | Function |
+|------|----------|
+| State of one entity | `entities.get_entity_state` |
+| Entity lists with full attributes or chosen fields | `entities.get_entities` with `lean=False` or with `fields` |
+| Domain summary | `entities.summarize_domain` |
+
+### States inside entity lists
+
+A lean entity list contains `entity_id`, `state` and the friendly name, and it is cached for 30 minutes. Keyword search with `search_entities` uses lean lists. A state read from such a list can therefore be up to 30 minutes old. The state of one entity, read with `get_entity`, is at most 1 minute old, and it is not cached at all while the entity is `unknown` or `unavailable`.
+
+When the current state matters, read the entity itself.
 
 ### Not Cached
 
-The following data is **explicitly excluded** from caching:
+Everything else is read from Home Assistant on every call. This includes:
 
-- **Logbook**: Logbook entries (time-sensitive)
-- **History**: Entity history (time-based)
-- **Statistics**: Calculated statistics (derived from history)
-- **Events**: Event log (time-sensitive)
-- **Automation Execution Logs**: Execution history (time-sensitive)
-- **Error Logs**: System error logs (time-sensitive)
-- **System Overview**: System overview (includes current states)
+- logbook, history, long-term statistics and metrics;
+- automation and script traces, automation execution log;
+- error log, system log, system overview, system health;
+- dashboard configuration;
+- calendars, to-do lists, templates, services list;
+- backups, repairs, updates, add-ons;
+- camera snapshots.
 
-These endpoints always fetch fresh data from Home Assistant.
+Error answers are never stored: a failed read is retried on the next call.
+
+## What Clears the Cache
+
+A change made through Hass-MCP deletes the related entries:
+
+| Action | Entries deleted |
+|--------|-----------------|
+| `entity_action`, or a service call whose data contains `entity_id` | The cached state of every single entity |
+| Create, update or delete an automation | All automation entries |
+| Create, save or delete a scene | All scene entries |
+| Save or delete a script | All script entries |
+| Create, update or delete an area, floor, label, zone, helper or dashboard | All entries of that kind |
+| Create or delete a tag | The tag list |
+| Update or remove an entity or a device in the registry | The entity registry and device registry lists |
+| Reload, enable, disable or delete an integration | All integration entries |
+
+Three limits:
+
+- A service call does not clear entity lists or domain summaries. They keep their entry until its TTL ends.
+- Device, blueprint and system entries are never cleared. They end with their TTL.
+- A change made outside Hass-MCP (in the Home Assistant UI, by an automation, by another tool) clears nothing. The old answer stays until its TTL ends.
+
+In [read-only mode](../read-only.md) the write tools are not available, so entries only end with their TTL.
 
 ## Enabling/Disabling Caching
 
-### Enable Caching (Default)
-
-Caching is enabled by default. No configuration needed.
-
-### Disable Caching
+Caching is on by default. To turn it off:
 
 ```bash
 export HASS_MCP_CACHE_ENABLED=false
 ```
 
-Or in configuration file:
+Or in a [configuration file](configuration.md#configuration-file):
 
 ```json
 {
@@ -103,75 +152,101 @@ Or in configuration file:
 }
 ```
 
-### Verify Cache Status
-
-```python
-from app.api.system import get_cache_statistics
-
-stats = await get_cache_statistics()
-print(f"Cache enabled: {stats['enabled']}")
-```
+Restart the server after the change.
 
 ## Monitoring Cache Performance
 
 ### Cache Statistics
 
-Get cache statistics via the API:
+From an MCP client, call the tool:
+
+```
+get_system_data(data_type="cache_statistics")
+```
+
+From Python code in the server process:
 
 ```python
 from app.api.system import get_cache_statistics
 
 stats = await get_cache_statistics()
-print(stats)
+print(stats["cache_enabled"], stats["backend"])
 ```
 
 ### Statistics Output
 
+The numbers below are an example of the format, not a measurement.
+
 ```json
 {
-  "enabled": true,
+  "cache_enabled": true,
   "backend": "memory",
+  "size": 42,
   "statistics": {
-    "hits": 1234,
-    "misses": 567,
-    "sets": 567,
-    "deletes": 45,
-    "invalidations": 45,
-    "hit_rate": 0.685,
-    "total_operations": 1801
-  },
-  "performance": {
-    "avg_api_call_time_ms": 45.2,
-    "avg_cache_time_ms": 0.5,
-    "time_saved_ms": 54321
+    "total_hits": 120,
+    "total_misses": 40,
+    "total_sets": 38,
+    "total_deletes": 0,
+    "total_invalidations": 2,
+    "total_requests": 160,
+    "hit_rate": 0.75,
+    "uptime_seconds": 3600.0,
+    "performance": {
+      "avg_api_time_ms": 45.2,
+      "avg_cache_time_ms": 0.02,
+      "time_saved_ms": 45.18,
+      "total_api_calls": 40,
+      "total_cache_calls": 120
+    },
+    "endpoint_count": 6
   },
   "per_endpoint": {
-    "entities.get_state": {
-      "hits": 500,
-      "misses": 100,
-      "hit_rate": 0.833
+    "entities:get_entity_state": {
+      "hits": 50,
+      "misses": 10,
+      "sets": 10,
+      "deletes": 0,
+      "hit_rate": 0.833,
+      "avg_api_time_ms": 30.0,
+      "avg_cache_time_ms": 0.02,
+      "time_saved_ms": 29.98,
+      "api_call_count": 10,
+      "cache_call_count": 50
     }
+  },
+  "top_endpoints": {
+    "by_hits": [],
+    "by_time_saved": [],
+    "by_hit_rate": []
+  },
+  "health": {
+    "status": "healthy",
+    "backend_available": true,
+    "size_limit": 1000,
+    "current_size": 42,
+    "size_usage_percent": 4.2
   }
 }
 ```
 
-### Key Metrics
+### Key Fields
 
-- **Hit Rate**: Percentage of cache hits (target: >70%)
-- **Hits**: Number of cache hits
-- **Misses**: Number of cache misses
-- **Time Saved**: Total time saved by caching (in milliseconds)
+- **`statistics.hit_rate`**: hits divided by hits plus misses, between 0 and 1.
+- **`statistics.performance.avg_api_time_ms`**: average duration of the real calls to Home Assistant.
+- **`statistics.performance.avg_cache_time_ms`**: average duration of a cache read.
+- **`time_saved_ms`**: the difference between those two averages. It is a per-call figure, not a total.
+- **`per_endpoint`**: the same counters for each cached function, named `module:function`.
+- **`top_endpoints`**: the ten functions with the most hits, the most time saved and the highest hit rate.
+- **`size`**: number of entries for the memory backend. The Redis and file backends report `-1`.
+- **`health.status`**: `healthy` or `warning`. A warning is raised when the memory cache is at 90 % of `HASS_MCP_CACHE_MAX_SIZE` or more, or when the hit rate is under 0.5. The hit rate is 0 until the first hit, so a warning just after start is normal.
 
-### Monitoring Best Practices
-
-1. **Monitor hit rate**: Should be >70% for optimal performance
-2. **Check per-endpoint stats**: Identify endpoints with low hit rates
-3. **Review time saved**: Measure performance improvement
-4. **Watch for errors**: Check for cache operation errors
+Counters live in the server process and restart from zero with it.
 
 ## Common Operations
 
-### Check Cache Status
+There is no MCP tool to clear or invalidate the cache. The operations below are Python calls for code that runs inside the server process (a test, a debugging session).
+
+### Read the Counters
 
 ```python
 from app.core.cache.manager import get_cache_manager
@@ -182,7 +257,7 @@ print(f"Cache enabled: {stats['enabled']}")
 print(f"Hit rate: {stats['hit_rate']:.2%}")
 ```
 
-### Clear Cache
+### Clear the Cache
 
 ```python
 from app.core.cache.manager import get_cache_manager
@@ -191,131 +266,53 @@ manager = await get_cache_manager()
 await manager.clear()
 ```
 
-### Invalidate Specific Cache
+With the Redis backend this runs `FLUSHDB` on the configured database.
+
+### Invalidate Some Entries
 
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-# Invalidate all entity caches
-await manager.invalidate("entities:*")
+result = await manager.invalidate("entities:*")
+print(result["total_invalidated"])
 ```
 
-### Get Cache Size
+### List Keys and Count Entries
 
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-backend = await manager._get_backend()
-if hasattr(backend, "async_size"):
-    size = await backend.async_size()
-    print(f"Cache size: {size} entries")
+keys = await manager.keys("automations:*")
+print(len(keys), keys[:5])
 ```
+
+### Without Python
+
+- **Memory backend**: restart the server.
+- **File backend**: stop the server and delete the content of the cache directory.
+- **Redis backend**: run `FLUSHDB` on the cache database.
 
 ## Troubleshooting Common Issues
 
-### Cache Not Working
+Short answers are below. The [Troubleshooting Guide](troubleshooting.md) has the details.
 
-**Symptoms**: Cache statistics show 0 hits, all calls are misses
+### An answer is out of date
 
-**Solutions**:
-1. Check if caching is enabled: `HASS_MCP_CACHE_ENABLED=true`
-2. Verify backend is initialized correctly
-3. Check logs for cache errors
-4. Ensure cache directory is writable (file backend)
+Check which TTL applies in [What is Cached](#what-is-cached). If the change was made outside Hass-MCP, the entry stays until the TTL ends. For a current entity state, read the entity with `get_entity` instead of relying on a list.
 
-### High Memory Usage
+### The statistics show no hits
 
-**Symptoms**: Memory usage is high, cache size is large
+Check `cache_enabled` in the statistics. Hits only happen when the same function is called again with the same arguments within the TTL.
 
-**Solutions**:
-1. Reduce `HASS_MCP_CACHE_MAX_SIZE`
-2. Reduce TTL values for less critical data
-3. Switch to Redis or file backend
-4. Clear cache periodically
+### The cache is full
 
-### Stale Data
-
-**Symptoms**: Cached data is outdated, changes not reflected
-
-**Solutions**:
-1. Check TTL values (may be too long)
-2. Verify cache invalidation is working
-3. Clear cache manually if needed
-4. Check logs for invalidation errors
-
-### Low Hit Rate
-
-**Symptoms**: Hit rate is <50%, cache not effective
-
-**Solutions**:
-1. Increase TTL values for stable data
-2. Check if endpoints are being called with different parameters
-3. Verify cache keys are consistent
-4. Review cache invalidation patterns
-
-## Best Practices
-
-### For Users
-
-1. **Monitor cache performance**: Regularly check cache statistics
-2. **Adjust TTL if needed**: Customize TTL for your use case
-3. **Clear cache when needed**: Clear cache if you suspect stale data
-4. **Use appropriate backend**: Choose backend based on your deployment
-
-### For Developers
-
-1. **Use `@cached` decorator**: Add caching to appropriate endpoints
-2. **Use `@invalidate_cache` decorator**: Invalidate cache on mutations
-3. **Set appropriate TTL**: Use TTL presets based on data volatility
-4. **Test cache behavior**: Verify cache hit/miss behavior in tests
-
-## Performance Tips
-
-1. **Use lean format**: Use `lean=True` for entity lists to reduce cache size
-2. **Filter queries**: Use domain filters to reduce cache entries
-3. **Monitor hit rate**: Aim for >70% hit rate
-4. **Choose right backend**: Use Redis for production, memory for development
-
-## Examples
-
-### Basic Usage
-
-```python
-# Caching is automatic - no code changes needed
-from app.api.entities import get_entity_state
-
-# First call: Cache miss, fetches from HA
-state1 = await get_entity_state("light.living_room")
-
-# Second call: Cache hit, returns cached value
-state2 = await get_entity_state("light.living_room")
-```
-
-### Monitoring Cache
-
-```python
-from app.api.system import get_cache_statistics
-
-stats = await get_cache_statistics()
-print(f"Hit rate: {stats['statistics']['hit_rate']:.2%}")
-print(f"Time saved: {stats['performance']['time_saved_ms']}ms")
-```
-
-### Clearing Cache
-
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-await manager.clear()
-print("Cache cleared")
-```
+Only the memory backend has a limit. When it is reached, the oldest entry is removed for each new one. Raise `HASS_MCP_CACHE_MAX_SIZE` if `health.size_usage_percent` stays near 100.
 
 ## Getting Help
 
-- **Documentation**: See [Architecture](architecture.md) and [Configuration](configuration.md)
-- **Troubleshooting**: See [Troubleshooting Guide](troubleshooting.md)
-- **Examples**: See [Examples](examples.md)
-- **FAQ**: See [FAQ](faq.md)
+- **Documentation**: see [Architecture](architecture.md) and [Configuration](configuration.md)
+- **Troubleshooting**: see [Troubleshooting Guide](troubleshooting.md)
+- **Examples**: see [Examples](examples.md)
+- **FAQ**: see [FAQ](faq.md)

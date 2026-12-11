@@ -17,9 +17,9 @@ Hass-MCP joins the floor, area, device, entity and label registries into one gra
 
 ```mermaid
 flowchart LR
-    floor["Floor<br/><small>Etage</small>"] --> area["Area<br/><small>Chambre Gaia</small>"]
-    area --> device["Device<br/><small>Thermostat, Netatmo</small>"]
-    device --> entity["Entity<br/><small>sensor.chambre_gaia_temperature</small>"]
+    floor["Floor<br/>Etage"] --> area["Area<br/>Chambre Gaia"]
+    area --> device["Device<br/>Thermostat, Netatmo"]
+    device --> entity["Entity<br/>sensor.chambre_gaia_temperature"]
     area -. "the few entities with an area of their own" .-> entity
     label(["Labels"]) -.-> entity
     alias(["Aliases"]) -.-> area
@@ -65,9 +65,9 @@ search_entities(query="volets", search_mode="hybrid", floor="Etage", state="open
 flowchart TD
     q(["lumière du salon"]) --> mode{search_mode}
     mode -- keyword --> sub["Substring match on IDs and names"]
-    mode -- "hybrid, semantic" --> graph[("Home graph")]
-    graph --> words["Word search<br/>names, areas, floors, devices, kinds"]
-    graph --> ready{"Vector index<br/>installed and built?"}
+    mode -- "hybrid, semantic" --> hg[("Home graph")]
+    hg --> words["Word search<br/>names, areas, floors, devices, kinds"]
+    hg --> ready{"Vector index<br/>installed and built?"}
     ready -- yes --> vectors["Search by meaning"]
     ready -- "no: words only" --> merge
     words --> merge["Merge and rank"]

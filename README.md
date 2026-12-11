@@ -38,6 +38,13 @@ updates, HACS, radios, helpers, calendars, to-do lists, cameras, backups and Ass
 pipelines, over Home Assistant's REST and WebSocket APIs. The full list is in the
 [tool reference](https://mmornati.github.io/hass-mcp/tools/).
 
+## How a call travels
+
+<img src="docs/assets/flows/request.svg" alt="Animated diagram: a tool call goes from the MCP client through the tools, the API layer and the request guards to Home Assistant, and comes back through redaction">
+
+Every request is checked before it leaves, and credentials are removed from every answer.
+[How it works](https://mmornati.github.io/hass-mcp/architecture/) goes through each scene.
+
 ## Quick start
 
 Create a long-lived access token in your Home Assistant profile, then add the server to
@@ -125,360 +132,31 @@ See [History & Long-Term Data](docs/history-metrics.md).
 
 ## Caching System
 
-Hass-MCP includes a comprehensive caching system to reduce API calls to Home Assistant and improve response times. The cache is designed to be transparent and automatically handles caching, expiration, and invalidation.
+Hass-MCP keeps the answers to some reads for a fixed time, so that repeated questions do
+not cause repeated requests: one minute for an entity state, thirty minutes for
+automations, scripts and devices, an hour for areas, zones and the system configuration.
+A tool that changes something clears the related entries. Logs, history, statistics and
+other live data are never cached. If the cache fails, the call goes to Home Assistant.
 
-### Configuration
+<img src="docs/assets/flows/cache.svg" alt="Animated diagram: a first read misses the cache and asks Home Assistant, the answer is stored, the same read is then answered from the cache, and a service call clears the stored states">
 
-Caching can be configured via environment variables:
-
-```bash
-# Enable/disable caching (default: true)
-export HASS_MCP_CACHE_ENABLED=true
-
-# Cache backend type (default: memory)
-export HASS_MCP_CACHE_BACKEND=memory  # Options: memory, redis, file
-
-# Default TTL in seconds (default: 300)
-export HASS_MCP_CACHE_DEFAULT_TTL=300
-
-# Maximum cache size (default: 1000)
-export HASS_MCP_CACHE_MAX_SIZE=1000
-
-# Redis URL (if using Redis backend)
-export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0
-# Or use REDIS_URL environment variable (alternative)
-export REDIS_URL=redis://localhost:6379/0
-
-# Cache directory (if using file backend)
-export HASS_MCP_CACHE_DIR=.cache
-```
-
-### Cache Backends
-
-The caching system supports multiple backend implementations:
-
-#### Memory Backend (Default)
-
-The memory backend stores cache entries in-process memory. This is the default backend and requires no additional setup.
-
-**Pros:**
-- Fastest performance (no network overhead)
-- No additional dependencies
-- Simple configuration
-
-**Cons:**
-- Cache is lost on server restart
-- Not shared across multiple server instances
-- Limited by available memory
-
-#### Redis Backend
-
-The Redis backend stores cache entries in a Redis database, enabling distributed caching and persistence.
-
-**Installation:**
+It is on by default, in memory, and needs no setting:
 
 ```bash
-# Install Redis package
-pip install redis
-# Or with uv
-uv pip install redis
+export HASS_MCP_CACHE_ENABLED=true     # false turns the cache off
+export HASS_MCP_CACHE_BACKEND=memory   # memory, redis or file
+export HASS_MCP_CACHE_MAX_SIZE=1000    # entries, memory backend only
 ```
 
-**Configuration:**
-
-```bash
-# Set backend to Redis
-export HASS_MCP_CACHE_BACKEND=redis
-
-# Set Redis URL (optional, defaults to redis://localhost:6379/0)
-export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0
-# Or use REDIS_URL (alternative)
-export REDIS_URL=redis://localhost:6379/0
-```
-
-**Redis URL Format:**
-
-- `redis://localhost:6379/0` - Local Redis on default port, database 0
-- `redis://user:password@host:port/db` - Redis with authentication
-- `rediss://host:port/db` - Redis with SSL/TLS
-- `unix:///path/to/redis.sock` - Unix socket connection
-
-**Features:**
-
-- **Connection Pooling**: Automatic connection pooling for better performance
-- **Automatic Reconnection**: Handles connection failures gracefully
-- **TTL Support**: Uses Redis EXPIRE for automatic expiration
-- **Pattern Matching**: Uses SCAN (not KEYS) for production-safe pattern matching
-- **Serialization**: JSON for simple types, pickle for complex types
-- **Graceful Degradation**: Falls back to memory backend if Redis is unavailable
-
-**Pros:**
-- Cache persists across server restarts
-- Shared across multiple server instances
-- Scalable for high-traffic deployments
-- Automatic expiration via Redis TTL
-
-**Cons:**
-- Requires Redis server setup
-- Network latency (minimal with local Redis)
-- Additional dependency (`redis` package)
-
-**Fallback Behavior:**
-
-If Redis is selected but:
-- Redis package is not installed: Falls back to memory backend with warning
-- Redis URL is not configured: Falls back to memory backend with warning (defaults to `redis://localhost:6379/0` if backend is `redis`)
-- Redis connection fails: Falls back to memory backend with warning
-
-This ensures the MCP server continues to function even if Redis is unavailable.
-
-#### File Backend
-
-The file backend stores cache entries as files on disk, enabling persistent caching without requiring external dependencies like Redis.
-
-**Installation:**
-
-```bash
-# Install aiofiles package
-pip install aiofiles
-# Or with uv
-uv pip install aiofiles
-# Or using optional dependencies
-uv pip install -e ".[file]"
-```
-
-**Configuration:**
-
-```bash
-# Set backend to file
-export HASS_MCP_CACHE_BACKEND=file
-
-# Set cache directory (optional, defaults to .cache)
-export HASS_MCP_CACHE_DIR=.cache
-```
-
-**File Structure:**
-
-Cache files are organized in a directory structure:
-
-```
-.cache/
-├── entities/
-│   ├── a1b2c3d4.json          # Cache entry
-│   └── a1b2c3d4.meta.json    # Metadata (TTL, key)
-├── automations/
-│   ├── e5f6g7h8.json
-│   └── e5f6g7h8.meta.json
-└── ...
-```
-
-**Features:**
-
-- **Async File I/O**: Uses `aiofiles` for non-blocking file operations
-- **Directory Organization**: Files organized by cache key prefix (entities, automations, etc.)
-- **TTL Support**: Expiration timestamps stored in metadata files
-- **Serialization**: JSON for simple types, pickle for complex types
-- **Automatic Cleanup**: Background cleanup of expired entries
-- **Graceful Degradation**: Falls back to memory backend if file operations fail
-
-**Pros:**
-
-- Cache persists across server restarts
-- No external dependencies (only requires `aiofiles` package)
-- Simple configuration
-- Works on any filesystem
-- No network latency
-
-**Cons:**
-
-- Slower than memory backend (disk I/O)
-- Not shared across multiple server instances (unless using shared filesystem)
-- Requires disk space
-- Disk I/O overhead
-
-**Fallback Behavior:**
-
-If file backend is selected but:
-- `aiofiles` package is not installed: Falls back to memory backend with warning
-- Cache directory cannot be created: Falls back to memory backend with warning
-- File operations fail: Falls back to memory backend with warning
-
-This ensures the MCP server continues to function even if file operations fail.
-
-### Cache Behavior
-
-The caching system automatically:
-
-1. **Caches successful responses** from API functions decorated with `@cached`
-2. **Expires cached data** based on TTL (Time-To-Live) settings
-3. **Invalidates cache** when data is modified (via `@invalidate_cache` decorator)
-4. **Skips caching** for error responses by default
-5. **Gracefully degrades** if cache operations fail (never breaks API calls)
-
-### TTL Presets
-
-Different types of data have different TTL values:
-
-- **TTL_VERY_LONG** (1 hour): Very stable data (HA version, areas, zones, blueprints, system config)
-- **TTL_LONG** (30 minutes): Stable data (automations, scripts, scenes, devices, tags, helpers, entity metadata)
-- **TTL_MEDIUM** (5 minutes): Moderately stable data (integrations, device statistics, area entities)
-- **TTL_SHORT** (1 minute): Semi-dynamic data (entity states, entity lists with state info, domain summaries)
-- **TTL_DISABLED** (0): No caching (for highly dynamic data like logs)
-
-### Cached Functions
-
-The following API functions are automatically cached:
-
-- **Entities**:
-  - `get_entity_state` (TTL_SHORT, 1 min) - entity states with conditional caching
-  - `get_entities` (TTL_LONG for metadata, TTL_SHORT for state info) - dynamic TTL based on lean flag
-  - `summarize_domain` (TTL_SHORT, 1 min) - domain summaries with state information
-- **Automations**: `get_automations`, `get_automation_config` (TTL_LONG, 30 min)
-- **Scripts**: `get_scripts`, `get_script_config` (TTL_LONG, 30 min)
-- **Scenes**: `get_scenes`, `get_scene_config` (TTL_LONG, 30 min)
-- **Areas**: `get_areas` (TTL_VERY_LONG, 1 hour), `get_area_entities` (TTL_MEDIUM, 5 min)
-- **Zones**: `list_zones` (TTL_VERY_LONG, 1 hour)
-- **Devices**: `get_devices`, `get_device_details` (TTL_LONG, 30 min), `get_device_statistics` (TTL_MEDIUM, 5 min)
-- **Integrations**: `get_integrations`, `get_integration_config` (TTL_MEDIUM, 5 min)
-- **Helpers**: `list_helpers` (TTL_LONG, 30 min)
-- **Blueprints**: `list_blueprints`, `get_blueprint` (TTL_VERY_LONG, 1 hour)
-- **Tags**: `list_tags` (TTL_LONG, 30 min)
-- **System**: `get_hass_version`, `get_core_config` (TTL_VERY_LONG, 1 hour)
-
-### Excluded from Caching (US-006)
-
-The following API functions are **explicitly excluded from caching** because they return highly dynamic, time-sensitive data:
-
-- **Logbook**: `get_logbook`, `get_entity_logbook`, `search_logbook` - Logbook entries are time-sensitive and change frequently
-- **History**: `get_entity_history` - Entity history is time-based and highly dynamic
-- **Statistics**: `get_entity_statistics`, `get_domain_statistics`, `analyze_usage_patterns` - Statistics are derived from history/logbook data and are highly dynamic
-- **Events**: `get_events` - Events are time-sensitive and change frequently
-- **Automation Execution Logs**: `get_automation_execution_log` - Execution logs are time-sensitive and change frequently
-- **System**: `get_hass_error_log`, `get_system_overview` - Error logs and system overview include current entity states which are highly dynamic
-
-These endpoints will always fetch fresh data from Home Assistant and never use cached results, ensuring accuracy for time-sensitive operations.
-
-### Documentation
-
-Comprehensive caching documentation is available in the [docs/caching/](docs/caching/) directory:
-
-- **[Architecture](docs/caching/architecture.md)**: Cache system architecture and design
-- **[Configuration](docs/caching/configuration.md)**: How to configure caching
-- **[User Guide](docs/caching/user-guide.md)**: How to use and monitor caching
-- **[Developer Guide](docs/caching/developer-guide.md)**: How to add caching to endpoints
-- **[Performance](docs/caching/performance.md)**: Performance considerations and optimization
-- **[Troubleshooting](docs/caching/troubleshooting.md)**: Common issues and solutions
-- **[Migration](docs/caching/migration.md)**: Migrating between backends
-- **[Examples](docs/caching/examples.md)**: Configuration and usage examples
-- **[FAQ](docs/caching/faq.md)**: Frequently asked questions
-
-### Cache Invalidation
-
-Cache is automatically invalidated when data is modified using sophisticated invalidation strategies:
-
-#### Pattern-Based Invalidation
-
-Cache invalidation uses wildcard patterns to match cache keys:
-
-- **Wildcard patterns**: `entities:*` invalidates all entity caches
-- **Specific patterns**: `entities:state:id=light.living_room*` invalidates specific entity state
-- **Multiple patterns**: Can specify multiple patterns to invalidate different cache categories
-
-#### Hierarchical Invalidation
-
-When a parent pattern is invalidated, all child patterns are also invalidated:
-
-- **Parent-child relationships**: Invalidating `entities:*` also invalidates `entities:state:*`, `entities:list:*`, etc.
-- **Selective expansion**: Specific patterns (with IDs) don't expand to avoid over-invalidation
-- **Automatic expansion**: General patterns automatically expand to include all children
-
-#### Invalidation Chains
-
-Pre-configured invalidation chains automatically invalidate related caches:
-
-- **Entity update chain**: Invalidates entity state, entity list, domain summary, and area entities
-- **Automation update chain**: Invalidates automation config and automation list
-- **Area update chain**: Invalidates area list and area entities
-- **Configurable chains**: Custom chains can be defined for specific operations
-
-#### Template-Based Invalidation
-
-Patterns support template variables for dynamic invalidation:
-
-```python
-@invalidate_cache(pattern="entities:state:id={entity_id}*")
-async def entity_action(entity_id: str, action: str):
-    # Automatically invalidates cache for the specific entity
-    ...
-
-@invalidate_cache(chain="entity_update", template_vars={"entity_id": "entity_id"})
-async def update_entity(entity_id: str, state: dict):
-    # Uses invalidation chain with template substitution
-    ...
-```
-
-#### Conditional Invalidation
-
-Invalidation can be conditional based on function results:
-
-```python
-@invalidate_cache(
-    pattern="automations:*",
-    condition=lambda args, kwargs, result: result.get("status") == "success"
-)
-async def create_automation(config: dict):
-    # Only invalidates cache if operation succeeds
-    ...
-```
-
-#### Automatic Invalidation
-
-Cache is automatically invalidated when data is modified:
-
-- **Entity States**: When performing entity actions (turn_on, turn_off, toggle) or calling services that affect entities
-- **Automations**: When creating, updating, or deleting automations
-- **Areas**: When creating, updating, or deleting areas
-- **Zones**: When creating, updating, or deleting zones
-- **Scenes**: When creating scenes
-- **Integrations**: When reloading integrations
-- **Tags**: When creating or deleting tags
-
-### Dynamic TTL Selection
-
-The cache system supports dynamic TTL selection based on function parameters:
-
-- **`get_entities`**: Uses TTL_LONG (30 min) for metadata-only queries (`lean=True`), TTL_SHORT (1 min) for state-included queries (`lean=False` or `fields` specified)
-- **`get_entity_state`**: Uses TTL_SHORT (1 min) with conditional caching (skips caching for errors, unavailable states)
-
-### Conditional Caching
-
-Some functions use conditional caching to skip caching in certain scenarios:
-
-- **`get_entity_state`**: Only caches successful responses with available states (not "unknown" or "unavailable")
-- **Error responses**: Never cached by default
-- **Unavailable entities**: Not cached to ensure fresh data when entities become available
-
-### Cache Statistics
-
-You can check cache statistics programmatically:
-
-```python
-from app.core.cache.manager import get_cache_manager
-
-cache = await get_cache_manager()
-stats = cache.get_statistics()
-# Returns: {"enabled": True, "hits": 100, "misses": 50, "total_requests": 150, "hit_rate": 0.667, "size": 42}
-```
-
-### Disabling Caching
-
-To disable caching entirely:
-
-```bash
-export HASS_MCP_CACHE_ENABLED=false
-```
-
-This will bypass all cache operations without affecting functionality.
+The Redis and file backends need an extra (`uv sync --extra redis` or `--extra file`).
+Ask your assistant for the cache statistics, or call
+`get_system_data(data_type="cache_statistics")`.
+
+Documentation: [architecture](https://mmornati.github.io/hass-mcp/caching/architecture/) ·
+[configuration](https://mmornati.github.io/hass-mcp/caching/configuration/) ·
+[user guide](https://mmornati.github.io/hass-mcp/caching/user-guide/) ·
+[developer guide](https://mmornati.github.io/hass-mcp/caching/developer-guide/) ·
+[troubleshooting](https://mmornati.github.io/hass-mcp/caching/troubleshooting/)
 
 ## Development Setup
 

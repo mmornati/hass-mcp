@@ -2,356 +2,179 @@
 
 ## Overview
 
-This guide helps you troubleshoot common cache issues, including cache not working, high memory usage, stale data, and backend-specific problems.
+This page lists cache problems, how to recognise them and what to do. Start with the statistics: from an MCP client, call `get_system_data(data_type="cache_statistics")`.
+
+The Python snippets on this page run inside the server process (a test or a debugging script). There is no MCP tool to clear the cache or change its configuration.
 
 ## Common Issues
 
 ### Cache Not Working
 
-**Symptoms:**
-- Cache statistics show 0 hits
-- All calls are cache misses
-- No performance improvement
+**Symptoms**: the statistics show no hits; every call reaches Home Assistant.
 
-**Diagnosis:**
+**Checks**:
+
+1. **Is the cache enabled?** `cache_enabled` in the statistics must be `true`. `HASS_MCP_CACHE_ENABLED` accepts `true`, `1` or `yes`; any other value disables the cache. A configuration file can also contain `"enabled": false`.
+
+2. **Did the backend start?** Look at the server log (standard error) at the first cached call. It contains `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`, or a warning ending in `Falling back to memory backend`.
+
+3. **Is the same call repeated?** A hit needs the same function, the same arguments and less time than the TTL between two calls. Two different searches are two entries.
+
+4. **Is the result stored at all?** Errors are not stored. Entity states `unknown` and `unavailable` are not stored. Data outside the [cached list](user-guide.md#what-is-cached) is never stored.
+
+5. **Redis unreachable?** With the Redis backend and a server that does not answer, every lookup logs `Redis get error` and counts as a miss.
+
+From Python:
+
 ```python
-from app.api.system import get_cache_statistics
-
-stats = await get_cache_statistics()
-print(f"Cache enabled: {stats['enabled']}")
-print(f"Backend: {stats['backend']}")
-print(f"Hit rate: {stats['statistics']['hit_rate']:.2%}")
-```
-
-**Solutions:**
-
-1. **Check if caching is enabled:**
-   ```bash
-   echo $HASS_MCP_CACHE_ENABLED
-   # Should be "true" or unset (defaults to true)
-   ```
-
-2. **Verify backend is initialized:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   backend = await manager._get_backend()
-   print(f"Backend: {backend.__class__.__name__}")
-   ```
-
-3. **Check logs for cache errors:**
-   ```bash
-   # Look for cache-related errors in logs
-   grep -i "cache" logs/app.log
-   ```
-
-4. **Verify cache directory is writable (file backend):**
-   ```bash
-   ls -ld $HASS_MCP_CACHE_DIR
-   # Should be writable
-   ```
-
-### High Memory Usage
-
-**Symptoms:**
-- Memory usage is high
-- Cache size is large
-- System performance degradation
-
-**Diagnosis:**
-```python
+from app.core.cache.config import get_cache_config
 from app.core.cache.manager import get_cache_manager
+
+print(get_cache_config().get_all_config())
 
 manager = await get_cache_manager()
 backend = await manager._get_backend()
-if hasattr(backend, "async_size"):
-    size = await backend.async_size()
-    print(f"Cache size: {size} entries")
+print(type(backend).__name__ if backend else "cache disabled")
+print(await manager.keys())
 ```
-
-**Solutions:**
-
-1. **Reduce cache size:**
-   ```bash
-   export HASS_MCP_CACHE_MAX_SIZE=1000
-   ```
-
-2. **Reduce TTL values:**
-   ```json
-   {
-     "endpoints": {
-       "entities": {
-         "get_state": {
-           "ttl": 30
-         }
-       }
-     }
-   }
-   ```
-
-3. **Switch to Redis or file backend:**
-   ```bash
-   export HASS_MCP_CACHE_BACKEND=redis
-   ```
-
-4. **Clear cache periodically:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   await manager.clear()
-   ```
 
 ### Stale Data
 
-**Symptoms:**
-- Cached data is outdated
-- Changes not reflected immediately
-- Data doesn't match Home Assistant
+**Symptoms**: an answer does not show a recent change.
 
-**Diagnosis:**
+**Causes and actions**:
+
+1. **The change was made outside Hass-MCP.** Changes in the Home Assistant UI, by automations or by other clients do not invalidate anything. The answer is refreshed when the TTL ends: up to 1 hour for areas, floors, labels, zones, blueprints and core configuration, 30 minutes for automations, scripts, scenes, devices, helpers and tags, 5 minutes for integrations and registries.
+
+2. **The state comes from an entity list.** Lean entity lists (used by `search_entities` keyword search) hold a `state` field and are cached for 30 minutes. A service call does not clear them. Read the entity with `get_entity` for a state that is at most 1 minute old.
+
+3. **The data has no invalidation.** Device entries, blueprint entries and system entries are never cleared by a write. Importing a blueprint, for example, does not refresh the blueprint list before its TTL ends.
+
+4. **Several server processes with the memory backend.** Each process has its own cache. A write through one process does not clear the cache of another. Use the Redis backend to share one cache.
+
+To clear the cache:
+
+- **Memory backend**: restart the server.
+- **File backend**: stop the server and empty the cache directory.
+- **Redis backend**: flush the cache database.
+- **From Python**:
+
 ```python
-# Check TTL values
-from app.core.cache.config import get_cache_config
+from app.core.cache.manager import get_cache_manager
 
-config = get_cache_config()
-print(config.get_all_config())
+manager = await get_cache_manager()
+await manager.invalidate("entities:*")   # one kind of data
+await manager.clear()                    # everything
 ```
 
-**Solutions:**
-
-1. **Reduce TTL values:**
-   ```json
-   {
-     "endpoints": {
-       "entities": {
-         "get_state": {
-           "ttl": 30
-         }
-       }
-     }
-   }
-   ```
-
-2. **Verify cache invalidation is working:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   # Check invalidation statistics
-   stats = manager.get_statistics()
-   print(f"Invalidations: {stats['invalidations']}")
-   ```
-
-3. **Clear cache manually:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   await manager.clear()
-   ```
-
-4. **Check invalidation patterns:**
-   ```python
-   # Verify invalidation patterns match cache keys
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   keys = await manager.keys("entities:*")
-   print(f"Entity cache keys: {keys}")
-   ```
+If stale answers are not acceptable, set `HASS_MCP_CACHE_ENABLED=false`.
 
 ### Low Hit Rate
 
-**Symptoms:**
-- Hit rate <50%
-- Cache not effective
-- High number of cache misses
+**Symptoms**: `statistics.hit_rate` is low; `health.warning` says `Low cache hit rate`.
 
-**Diagnosis:**
+The warning appears under 0.5, and also right after start when there is no hit yet. A low rate is not an error. It means calls are rarely repeated within their TTL.
+
+Look at `per_endpoint` to see where the misses are:
+
 ```python
 from app.api.system import get_cache_statistics
 
 stats = await get_cache_statistics()
-print(f"Hit rate: {stats['statistics']['hit_rate']:.2%}")
-print(f"Per-endpoint stats: {stats['per_endpoint']}")
+for name, endpoint in stats["per_endpoint"].items():
+    print(name, endpoint["hits"], endpoint["misses"], endpoint["hit_rate"])
 ```
 
-**Solutions:**
+Usual reasons:
 
-1. **Increase TTL values:**
-   ```json
-   {
-     "endpoints": {
-       "entities": {
-         "get_state": {
-           "ttl": 120
-         }
-       }
-     }
-   }
-   ```
+- arguments differ between calls (every parameter is part of the key);
+- `entities:get_entity_state` is cleared by every service call that targets an entity;
+- the session is short.
 
-2. **Check for parameter variations:**
-   ```python
-   # Verify cache keys are consistent
-   from app.core.cache.manager import get_cache_manager
+### High Memory Usage
 
-   manager = await get_cache_manager()
-   keys = await manager.keys("entities:*")
-   print(f"Cache keys: {keys}")
-   ```
+**Symptoms**: the server process uses a lot of memory with the memory backend.
 
-3. **Review cache invalidation patterns:**
-   ```python
-   # Check if invalidation is too frequent
-   from app.core.cache.manager import get_cache_manager
+The memory backend limits the number of entries, not their size. Large entries are full entity lists.
 
-   manager = await get_cache_manager()
-   stats = manager.get_statistics()
-   print(f"Invalidations: {stats['invalidations']}")
-   ```
+- Read `health.current_size` and `health.size_usage_percent` in the statistics.
+- Lower `HASS_MCP_CACHE_MAX_SIZE`.
+- Or use the Redis or file backend, which keep entries outside the process.
 
-4. **Optimize cache keys:**
-   ```python
-   # Use include_params or exclude_params to optimize keys
-   @cached(ttl=TTL_LONG, exclude_params=["verbose", "detailed"])
-   async def get_data(verbose: bool = False, detailed: bool = False):
-       ...
-   ```
+### Cache Full Warning
+
+`health.warning` says `Cache is nearly full` when the memory backend holds 90 % or more of `HASS_MCP_CACHE_MAX_SIZE`. The cache keeps working: each new entry removes the one that was inserted first. Raise `HASS_MCP_CACHE_MAX_SIZE` if useful entries are being removed.
 
 ## Backend-Specific Issues
 
-### Redis Connection Problems
+### Redis
 
-**Symptoms:**
-- Redis backend not working
-- Connection errors in logs
-- Fallback to memory backend
+**The server uses memory instead of Redis.** The log says `Redis package not installed`. Install it with `uv sync --extra redis` or `uv pip install redis`. The published Docker images do not contain it.
 
-**Diagnosis:**
+**Lookups fail.** The log shows `Failed to connect to Redis` or `Redis get error`. The backend does not fall back to memory in this case. Check:
+
+```bash
+echo $HASS_MCP_CACHE_REDIS_URL
+redis-cli -u "$HASS_MCP_CACHE_REDIS_URL" ping
+```
+
+- If the variable is empty, the server uses `redis://localhost:6379/0`. `REDIS_URL` is not read.
+- For a password, use `redis://user:password@host:port/db`. For TLS, use `rediss://`.
+
+**Other data disappeared from Redis.** Clearing the cache runs `FLUSHDB` on the configured database. Give the cache its own database number.
+
+**The statistics show `size: -1`.** The Redis backend does not report its size through the statistics. Use `redis-cli -n <db> DBSIZE`.
+
+### File Backend
+
+**The server uses memory instead of files.** The log says `File backend package not installed` (install with `uv sync --extra file` or `uv pip install aiofiles`) or `Failed to initialize file backend` (the directory could not be created or its mode could not be set).
+
+Check the directory:
+
+```bash
+echo $HASS_MCP_CACHE_DIR     # empty means .cache in the working directory
+ls -ld "${HASS_MCP_CACHE_DIR:-.cache}"
+```
+
+The server must own the directory: it sets the mode to 700 at start. Do not open the permissions; cached entries hold Home Assistant data and are read back with `pickle`.
+
+**The directory grows.** Expired entries are deleted only when they are read again. Stop the server and empty the directory, or call `cleanup_expired()`:
+
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(f"Backend: {backend.__class__.__name__}")
-# Should be RedisCacheBackend, not MemoryCacheBackend
+removed = await manager.cleanup_expired()
+print(removed)
 ```
 
-**Solutions:**
+**The statistics show `size: -1`.** The file backend does not report its size through the statistics. Count the entries with `len(await manager.keys())`.
 
-1. **Check Redis URL:**
-   ```bash
-   echo $HASS_MCP_CACHE_REDIS_URL
-   # Should be valid Redis URL
-   ```
+### Memory Backend
 
-2. **Verify Redis is running:**
-   ```bash
-   redis-cli ping
-   # Should return "PONG"
-   ```
+**The cache is empty after a restart.** This is how the memory backend works. Use the file or Redis backend to keep entries across restarts.
 
-3. **Check Redis connection:**
-   ```bash
-   redis-cli -u $HASS_MCP_CACHE_REDIS_URL ping
-   # Should return "PONG"
-   ```
+**Entries disappear before their TTL.** The limit was reached and the oldest entries were removed. Raise `HASS_MCP_CACHE_MAX_SIZE`.
 
-4. **Check Redis authentication:**
-   ```bash
-   # If Redis requires authentication
-   export HASS_MCP_CACHE_REDIS_URL=redis://user:password@host:port/db
-   ```
+## Configuration Issues
 
-5. **Check network connectivity:**
-   ```bash
-   # Test network connection
-   telnet redis-host 6379
-   ```
+**`ValueError` at start.** `HASS_MCP_CACHE_DEFAULT_TTL` and `HASS_MCP_CACHE_MAX_SIZE` must be integers.
 
-### File Backend Issues
+**`Cache config file not found`.** The path in `HASS_MCP_CACHE_CONFIG_FILE` does not exist.
 
-**Symptoms:**
-- File backend not working
-- Permission errors in logs
-- Fallback to memory backend
+**A YAML configuration file is ignored.** The log says `YAML file detected but PyYAML not installed`. Install PyYAML or use JSON.
 
-**Diagnosis:**
-```python
-from app.core.cache.manager import get_cache_manager
+**A TTL setting has no effect.** `HASS_MCP_CACHE_DEFAULT_TTL` and the `endpoints` key do not change built-in TTLs. See [Per-Endpoint TTL](configuration.md#per-endpoint-ttl-endpoints).
 
-manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(f"Backend: {backend.__class__.__name__}")
-# Should be FileCacheBackend, not MemoryCacheBackend
-```
-
-**Solutions:**
-
-1. **Check cache directory permissions:**
-   ```bash
-   ls -ld $HASS_MCP_CACHE_DIR
-   # Should be writable
-   ```
-
-2. **Create cache directory:**
-   ```bash
-   mkdir -p $HASS_MCP_CACHE_DIR
-   chmod 755 $HASS_MCP_CACHE_DIR
-   ```
-
-3. **Check disk space:**
-   ```bash
-   df -h $HASS_MCP_CACHE_DIR
-   # Should have sufficient space
-   ```
-
-4. **Verify aiofiles is installed:**
-   ```bash
-   pip list | grep aiofiles
-   # Should show aiofiles package
-   ```
-
-5. **Check file system permissions:**
-   ```bash
-   # Ensure user has write permissions
-   touch $HASS_MCP_CACHE_DIR/test.txt
-   rm $HASS_MCP_CACHE_DIR/test.txt
-   ```
-
-### Memory Backend Issues
-
-**Symptoms:**
-- High memory usage
-- Cache size exceeds limit
-- Performance degradation
-
-**Solutions:**
-
-1. **Reduce cache size:**
-   ```bash
-   export HASS_MCP_CACHE_MAX_SIZE=1000
-   ```
-
-2. **Clear cache periodically:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   await manager.clear()
-   ```
-
-3. **Switch to Redis or file backend:**
-   ```bash
-   export HASS_MCP_CACHE_BACKEND=redis
-   ```
+**A setting in the file has no effect.** An environment variable with the same meaning overrides it.
 
 ## Debugging Tips
 
-### Enable Debug Logging
+### Logs
+
+The server logs to standard error at level `INFO`. At that level the cache logs the backend it starts, each invalidation that deleted something (`Cache invalidated: N entries matching pattern ...`), and warnings.
+
+Hits and misses are logged at `DEBUG`. To see them, raise the level of the cache loggers from Python:
 
 ```python
 import logging
@@ -359,23 +182,14 @@ import logging
 logging.getLogger("app.core.cache").setLevel(logging.DEBUG)
 ```
 
-### Check Cache Statistics
-
-```python
-from app.api.system import get_cache_statistics
-
-stats = await get_cache_statistics()
-print(stats)
-```
-
-### Inspect Cache Keys
+### Inspect Keys
 
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-keys = await manager.keys("entities:*")
-print(f"Entity cache keys: {keys}")
+print(await manager.keys("entities:*"))
+print(await manager.keys("automations:*"))
 ```
 
 ### Test Cache Operations
@@ -385,26 +199,18 @@ from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
 
-# Test set
-await manager.set("test_key", "test_value", ttl=60)
+await manager.set("test:key", "value", ttl=60)
+print(await manager.get("test:key"))   # value
 
-# Test get
-value = await manager.get("test_key")
-print(f"Value: {value}")
-
-# Test delete
-await manager.delete("test_key")
+await manager.delete("test:key")
+print(await manager.get("test:key"))   # None
 ```
 
 ## Getting Help
 
-If you're still experiencing issues:
-
-1. **Check logs**: Look for cache-related errors
-2. **Review documentation**: See [Architecture](architecture.md) and [Configuration](configuration.md)
-3. **Check statistics**: Use `get_cache_statistics()` to diagnose issues
-4. **Test cache operations**: Verify cache is working with test operations
-5. **Report issues**: Create a GitHub issue with logs and statistics
+1. Read the cache statistics and the server log.
+2. Check the [Configuration Guide](configuration.md) and the [FAQ](faq.md).
+3. Open an issue on GitHub with the statistics output and the relevant log lines. Remove tokens and passwords first.
 
 ## Additional Resources
 

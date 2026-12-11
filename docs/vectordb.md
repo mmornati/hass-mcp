@@ -362,11 +362,11 @@ results = await manager.search_vectors(
 
 ```mermaid
 flowchart TD
-    search["Entity search<br/><code>search_home</code>"] --> lexical["Word index<br/>always available"]
+    search["Entity search<br/>search_home"] --> lexical["Word index<br/>always available"]
     search --> index["Entity index<br/>built in the background, kept in step with the home graph"]
     index --> manager["VectorDBManager<br/>connection, embedding model, vector operations"]
     manager --> model["Embedding model<br/>sentence-transformers (local), OpenAI or Cohere"]
-    manager --> backend["Backend interface<br/><code>VectorDBBackend</code>"]
+    manager --> backend["Backend interface<br/>VectorDBBackend"]
     backend --> chroma[("Chroma<br/>local files")]
 ```
 
