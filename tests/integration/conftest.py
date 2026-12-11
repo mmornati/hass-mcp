@@ -55,21 +55,12 @@ def no_mock_env_for_integration():
 
 
 @pytest.fixture(autouse=True)
-def cleanup_client_after_test():
-    """Clean up HTTP client after each integration test."""
+async def cleanup_client_after_test():
+    """Close the HTTP client and the WebSocket after each test: each has its own loop."""
     from app.core.client import cleanup_client
+    from app.core.websocket import cleanup_websocket
 
     yield
 
-    # Clean up the client after each test to avoid event loop issues
-    import asyncio
-
-    try:
-        loop = asyncio.get_running_loop()
-        # Schedule cleanup in the event loop
-        asyncio.create_task(cleanup_client())
-    except RuntimeError:
-        # No running loop, just reset the client
-        import app.core.client
-
-        app.core.client._client = None
+    await cleanup_websocket()
+    await cleanup_client()

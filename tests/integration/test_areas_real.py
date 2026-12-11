@@ -1,107 +1,85 @@
-"""Integration tests for areas API against real Home Assistant."""
+"""Integration tests for the areas API against a real Home Assistant.
+
+Reads run against any instance. Writes only run against a throwaway one, started for
+the tests: see scripts/ci/throwaway.py.
+"""
+
+import os
+import secrets
+import sys
 
 import pytest
 
-from app.api.areas import get_area_entities, get_area_summary, get_areas
+from app.api.areas import (
+    create_area,
+    delete_area,
+    get_area_entities,
+    get_area_summary,
+    get_areas,
+    update_area,
+)
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "ci"))
+from throwaway import writes_allowed  # noqa: E402
+
+needs_throwaway = pytest.mark.skipif(
+    writes_allowed() is not None, reason=f"writes are not allowed: {writes_allowed()}"
+)
 
 
 @pytest.mark.integration
 class TestAreasAPIIntegration:
-    """Test areas API with real Home Assistant instance."""
+    """Test the areas API with a real Home Assistant instance."""
 
-    @pytest.mark.asyncio
     async def test_get_areas_real(self):
-        """Test getting areas from real HA instance using template API."""
+        """Areas come from the registry, over the WebSocket API."""
         areas = await get_areas()
 
         assert isinstance(areas, list)
-        # Should have at least some areas if HA is properly configured
-        # Even minimal HA has some default areas
-
-        # Verify structure
-        if areas:
-            area = areas[0]
+        for area in areas:
             assert "area_id" in area
             assert "name" in area
             assert "aliases" in area
-            assert "picture" in area
 
-    @pytest.mark.asyncio
     async def test_get_area_entities_real(self):
-        """Test getting area entities from real HA instance."""
-        # First, get an area
+        """The entities of an area are a list, possibly empty."""
         areas = await get_areas()
+        if not areas:
+            pytest.skip("No areas on this instance")
 
-        if areas:
-            area_id = areas[0]["area_id"]
-            entities = await get_area_entities(area_id)
+        entities = await get_area_entities(areas[0]["area_id"])
 
-            assert isinstance(entities, list)
-            # Entities may be empty if area has no entities
+        assert isinstance(entities, list)
 
-    @pytest.mark.asyncio
     async def test_get_area_summary_real(self):
-        """Test getting area summary from real HA instance."""
+        """The summary counts every area."""
         summary = await get_area_summary()
 
-        assert isinstance(summary, dict)
-        assert "total_areas" in summary
-        assert "areas" in summary
-
-        # Should have at least 0 areas
         assert isinstance(summary["total_areas"], int)
         assert isinstance(summary["areas"], dict)
+        for area in summary["areas"].values():
+            assert "name" in area
+            assert "entity_count" in area
+            assert "domain_counts" in area
 
-        # If there are areas, verify structure
-        if summary["total_areas"] > 0:
-            first_area_id = list(summary["areas"].keys())[0]
-            first_area = summary["areas"][first_area_id]
+    @needs_throwaway
+    async def test_area_lifecycle_real(self):
+        """Create, rename and delete an area of our own; no existing area is touched."""
+        name = f"Integration test {secrets.token_hex(3)}"
 
-            assert "name" in first_area
-            assert "entity_count" in first_area
-            assert "domain_counts" in first_area
+        created = await create_area(name, icon="mdi:test-tube")
+        assert "error" not in created, created
+        area_id = created["area_id"]
+        try:
+            assert created["name"] == name
 
-    @pytest.mark.asyncio
-    async def test_create_area_real(self):
-        """Test that create area returns error (not supported via REST)."""
-        from app.api.areas import create_area
+            updated = await update_area(area_id, name=f"{name} renamed")
+            assert updated["name"] == f"{name} renamed"
+            assert updated["icon"] == "mdi:test-tube"
 
-        result = await create_area("Test Area")
+            assert any(a["area_id"] == area_id for a in await get_areas())
+        finally:
+            deleted = await delete_area(area_id)
 
-        assert isinstance(result, dict)
-        assert "error" in result
-        assert "not supported" in result["error"].lower() or "REST API" in result["error"]
-
-    @pytest.mark.asyncio
-    async def test_update_area_real(self):
-        """Test that update area returns error (not supported via REST)."""
-        from app.api.areas import update_area
-
-        # Get a real area ID first
-        areas = await get_areas()
-        if not areas:
-            pytest.skip("No areas available to test update")
-
-        area_id = areas[0]["area_id"]
-        result = await update_area(area_id, name="New Name")
-
-        assert isinstance(result, dict)
-        assert "error" in result
-        assert "not supported" in result["error"].lower() or "REST API" in result["error"]
-
-    @pytest.mark.asyncio
-    async def test_delete_area_real(self):
-        """Test that delete area returns error (not supported via REST)."""
-        from app.api.areas import delete_area
-
-        # Get a real area ID first
-        areas = await get_areas()
-        if not areas:
-            pytest.skip("No areas available to test delete")
-
-        area_id = areas[0]["area_id"]
-        result = await delete_area(area_id)
-
-        assert isinstance(result, dict)
-        assert "error" in result
-        assert "not supported" in result["error"].lower() or "REST API" in result["error"]
+        assert deleted == {"status": "deleted", "area_id": area_id}
+        assert all(a["area_id"] != area_id for a in await get_areas())

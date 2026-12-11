@@ -6,13 +6,10 @@ services:
       - "18123:8123"
     environment:
       - TZ=UTC
-      # Skip onboarding to speed up startup
-      - SKIP_ONBOARDING=1
     volumes:
-      - ./tests/fixtures/ha_config:/config
-      # Mount test data
-      - ./tests/fixtures/ha_storage:/config/.storage
-    restart: unless-stopped
+      # Read-only source, copied at start: Home Assistant writes into /config.
+      - ./tests/fixtures/ha_config:/fixtures:ro
+    entrypoint: ["/bin/sh", "-c", "cp -r /fixtures/. /config/ && exec /init"]
     healthcheck:
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/api/ || exit 1"]
       interval: 5s

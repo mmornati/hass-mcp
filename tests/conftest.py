@@ -91,17 +91,15 @@ def pytest_collection_modifyitems(config, items):
 # Mock environment variables before imports
 # Only apply to non-integration tests
 def _is_integration_test(request) -> bool:
-    """Check if this test is marked as an integration test."""
+    """Check if this test is an integration test: marked as one, or in tests/integration.
+
+    `request.keywords` is not used: it also holds the names of the folders above the
+    repository, so a checkout in a folder named "...integration..." matched every test.
+    """
     try:
-        # Check if the test has the integration marker
-        # This works for both function and class markers
-        if hasattr(request, "keywords") and "integration" in request.keywords:
+        if request.node.get_closest_marker("integration") is not None:
             return True
-        # Also check the item's path for integration tests directory
-        if hasattr(request, "path") and "integration" in str(request.path):
-            return True
-        # Check nodeid for integration tests
-        return hasattr(request, "nodeid") and "/integration/" in str(request.nodeid)
+        return "/tests/integration/" in str(request.node.path).replace("\\", "/")
     except Exception:
         return False
 
