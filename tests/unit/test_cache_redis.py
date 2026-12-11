@@ -393,7 +393,10 @@ class TestRedisCacheBackendIntegration:
         """Create a real Redis backend instance if Redis is available."""
         # Skip if REDIS_URL not set
         redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-        backend = RedisCacheBackend(url=redis_url)
+        try:
+            backend = RedisCacheBackend(url=redis_url)
+        except ImportError:
+            pytest.skip("redis package not installed")
         try:
             # Test connection
             await backend._get_client()
