@@ -64,12 +64,12 @@ Common issues and their solutions when using Hass-MCP.
    - Check for typos
 
 2. **Check entity exists:**
-   - Use `list_entities` to find the correct ID
-   - Use `search_entities_tool` to find similar entities
+   - Use `search_entities` to find the correct ID
+   - Use `get_entity_suggestions_tool` to find related entities
 
 3. **Check entity state:**
    - Entity may be unavailable
-   - Use `diagnose_entity` to investigate
+   - Use `diagnose(type="entity")` to investigate
 
 ### Problem: Automation Not Working
 
@@ -80,9 +80,9 @@ Common issues and their solutions when using Hass-MCP.
 **Solutions:**
 
 1. **Check automation status:**
-   - Use `get_automation_config` to verify configuration
+   - Use `get_item(item_type="automation", ...)` to verify the configuration and `get_traces` to read the last runs
    - Check if automation is enabled
-   - Review execution logs with `get_automation_execution_log`
+   - Review execution logs with `get_automation_execution_log_tool`
 
 2. **Verify triggers:**
    - Check trigger conditions

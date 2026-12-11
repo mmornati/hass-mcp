@@ -1,66 +1,38 @@
-# Blueprints Tools
+# Blueprints
 
-Import and use automation blueprints in Home Assistant.
+Find the blueprints installed in Home Assistant, import new ones and create automations
+from them.
 
-## Available Tools
+| To do this | Call |
+|------------|------|
+| List blueprints | `list_items(item_type="blueprint")` |
+| Read one blueprint | `get_item(item_type="blueprint", item_id="motion_light.yaml")` |
+| Import a blueprint | `import_blueprint_tool(url="https://...")` |
+| Create an automation from a blueprint | `create_automation_from_blueprint_tool(blueprint_id="...", inputs={...})` |
 
-### `list_blueprints`
+`list_items` accepts `domain` to filter (`automation` or `script`).
 
-List all available blueprints.
+## Importing
 
-**Example Usage:**
-```
-User: "What blueprints are available?"
-Claude: [Uses list_blueprints]
-✅ Blueprints:
-- motion_light.yaml
-- notify_on_state_change.yaml
-...
-```
+`import_blueprint_tool` takes the URL of the blueprint.
 
-### `get_blueprint`
+Only `https` URLs from known sources are accepted, and the blueprint is saved under a safe
+path. A URL that points anywhere else is refused before any request is made.
 
-Get detailed information about a blueprint.
+## Creating an automation
 
-**Parameters:**
-- `blueprint_id` (required): The blueprint ID or path
+`create_automation_from_blueprint_tool`:
 
-### `import_blueprint`
+- `blueprint_id` (required): the blueprint, as returned by `list_items`
+- `inputs` (required): the values of the blueprint's inputs
+- `domain` (optional): the blueprint's domain
 
-Import a blueprint into Home Assistant.
-
-**Parameters:**
-- `blueprint_url` (required): URL or path to the blueprint
-
-### `create_automation_from_blueprint`
-
-Create an automation from a blueprint.
-
-**Parameters:**
-- `blueprint_id` (required): The blueprint ID
-- `automation_id` (required): ID for the new automation
-- `config` (required): Automation configuration matching the blueprint
-
-**Example Usage:**
-```
-User: "Create an automation from the motion_light blueprint"
-Claude: [Uses create_automation_from_blueprint]
-✅ Automation created from blueprint
-```
-
-## Use Cases
-
-### Blueprint Management
+Read the blueprint first with `get_item`: its definition lists the inputs it expects.
 
 ```
-"List available blueprints"
-"Import a blueprint from a URL"
-"Show me the motion_light blueprint"
+User: "Create an automation from the motion_light blueprint for the hallway"
+Claude: [Uses get_item to read the inputs, then create_automation_from_blueprint_tool]
+Automation created from blueprint
 ```
 
-### Automation Creation
-
-```
-"Create an automation from the notify_on_state_change blueprint"
-"Use a blueprint to create a motion sensor automation"
-```
+Both write tools are hidden in [read-only mode](read-only.md).

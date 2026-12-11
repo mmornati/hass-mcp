@@ -112,8 +112,8 @@ Choose the right tool for the task:
 
 ```
 ✅ Good: Use `entity_action` for simple on/off/toggle
-✅ Good: Use `call_service` for advanced service calls
-❌ Avoid: Using `call_service` when `entity_action` would work
+✅ Good: Use `call_service_tool` for advanced service calls
+❌ Avoid: Using `call_service_tool` when `entity_action` would work
 ```
 
 ## Workflow Patterns
@@ -122,26 +122,26 @@ Choose the right tool for the task:
 
 When exploring your Home Assistant instance:
 
-1. Start with `system_overview` for a high-level view
-2. Use `list_entities` with domain filters for specific types
+1. Start with `get_system_info(info_type="overview")` for a high-level view
+2. Use `search_entities` with a `domain` filter for specific types
 3. Use `get_entity` for detailed information when needed
 
 ### Troubleshooting Pattern
 
 When troubleshooting issues:
 
-1. Use `get_entity` or `diagnose_entity` to check current state
-2. Use `get_history` or `get_entity_logbook` to review recent changes
-3. Use `get_error_log` to check for related errors
+1. Use `get_entity` or `diagnose(type="entity")` to check current state
+2. Use `get_history` or `get_logbook` to review recent changes
+3. Use `get_system_data(data_type="error_log")` to check for related errors
 4. Use appropriate tools to fix identified issues
 
 ### Automation Management Pattern
 
 When managing automations:
 
-1. Use `list_automations` to see all automations
-2. Use `get_automation_config` to review configuration
-3. Use `get_automation_execution_log` to check execution history
+1. Use `list_items(item_type="automation")` to see all automations
+2. Use `get_item(item_type="automation", ...)` to review configuration, and `get_traces` to see why a run stopped
+3. Use `get_automation_execution_log_tool` to check execution history
 4. Use appropriate tools to modify or troubleshoot
 
 ## Common Patterns

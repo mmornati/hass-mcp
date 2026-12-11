@@ -4,41 +4,23 @@ Manage Home Assistant helpers (input booleans, numbers, text, selects, counters,
 
 ## Available Tools
 
-### `list_helpers`
+### Listing and reading
 
-List all helpers in Home Assistant.
+| To do this | Call |
+|------------|------|
+| List helpers | `list_items(item_type="helper")` (optional `domain`, e.g. `input_boolean`) |
+| Read one helper | `get_item(item_type="helper", item_id="input_boolean.work_from_home")` |
+| Create, change settings, delete | `manage_item(...)`, see [Creating and changing helpers](#creating-and-changing-helpers) |
 
-**Parameters:**
-- `helper_type` (optional): Filter by type (e.g., `input_boolean`, `input_number`)
-
-**Example Usage:**
 ```
 User: "Show me all my helpers"
-Claude: [Uses list_helpers]
-✅ Helpers:
+Claude: [Uses list_items with item_type="helper"]
 - input_boolean.work_from_home (on)
 - input_number.temperature_setpoint (22.5)
 - input_text.name ("John")
-...
 ```
 
-### `get_helper`
-
-Get detailed information about a helper.
-
-**Parameters:**
-- `helper_id` (required): The helper entity ID or name
-
-**Example Usage:**
-```
-User: "What's the value of input_boolean.work_from_home?"
-Claude: [Uses get_helper]
-✅ input_boolean.work_from_home:
-   State: on
-   Friendly Name: Work From Home
-```
-
-### `update_helper`
+### `update_helper_tool`
 
 Update a helper's value.
 
@@ -59,17 +41,32 @@ Update a helper's value.
 **Example Usage:**
 ```
 User: "Set input_boolean.work_from_home to true"
-Claude: [Uses update_helper]
+Claude: [Uses update_helper_tool]
 ✅ Helper updated successfully
 
 User: "Increment counter.steps"
-Claude: [Uses update_helper with value="+"]
+Claude: [Uses update_helper_tool with value="+"]
 ✅ Counter incremented
 
 User: "Start timer.countdown"
-Claude: [Uses update_helper with value="start"]
+Claude: [Uses update_helper_tool with value="start"]
 ✅ Timer started
 ```
+
+## Creating and changing helpers
+
+`manage_item` creates and deletes helpers and changes their settings. `update_helper_tool`
+changes a helper's value.
+
+| To do this | Call |
+|------------|------|
+| Create | `manage_item(action="create", item_type="helper", config={"type": "input_boolean", "name": "Guest mode"})` |
+| Change settings | `manage_item(action="update", item_type="helper", item_id="input_boolean.guest_mode", config={...})` |
+| Delete | `manage_item(action="delete", item_type="helper", item_id="input_boolean.guest_mode")` |
+
+`type` is one of `input_boolean`, `input_number`, `input_text`, `input_select`,
+`input_datetime`, `input_button`, `counter`, `timer` or `schedule`. The other keys of
+`config` are the type's own settings (`min`, `max`, `step`, `options`...).
 
 ## Helper Types
 

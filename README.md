@@ -1,8 +1,74 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" width="88" alt="">
+
 # Hass-MCP
 
-A Model Context Protocol (MCP) server for Home Assistant integration with Claude and other LLMs.
+**Ask your home why, not only what.**
 
-> **Note**: This README is for developers and contributors. For user documentation, see [docs/](docs/) or visit [the documentation site](https://mmornati.github.io/hass-mcp). For AI coding agents, see [AGENTS.md](AGENTS.md).
+An MCP server that connects Claude, Cursor and any MCP client to Home Assistant:
+50 tools to question, control, debug and configure your home,
+and a read-only mode that cannot change anything.
+
+[Website](https://mmornati.github.io/hass-mcp/) ·
+[Get started](https://mmornati.github.io/hass-mcp/getting-started/) ·
+[Tool reference](https://mmornati.github.io/hass-mcp/tools/) ·
+[Read-only mode](https://mmornati.github.io/hass-mcp/read-only/)
+
+[![Tests](https://github.com/mmornati/hass-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/mmornati/hass-mcp/actions/workflows/test.yml)
+[![Docker](https://img.shields.io/docker/pulls/mmornati/hass-mcp)](https://hub.docker.com/r/mmornati/hass-mcp)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+</div>
+
+## What you can ask
+
+| You ask | It uses |
+|---------|---------|
+| "Is anything wrong at home?" | `get_system_info`, `diagnose`, `get_system_data` |
+| "Why did the heating start at 3 am?" | `get_traces`, `get_logbook` |
+| "Compare this winter's consumption with last year's." | `get_history`, `get_metrics` |
+| "Create an automation for the porch light." | `search_entities`, `validate_automation_config_tool`, `manage_item` |
+| "Which Zigbee devices keep dropping off?" | `get_radio_info` |
+| "Add a temperature card to the kitchen view." | `get_dashboard`, `manage_dashboard` |
+
+It covers entities, automations and their traces, scripts, scenes, the registries (areas,
+floors, labels, devices, zones), history over years, diagnostics, dashboards, add-ons,
+updates, HACS, radios, helpers, calendars, to-do lists, cameras, backups and Assist
+pipelines, over Home Assistant's REST and WebSocket APIs. The full list is in the
+[tool reference](https://mmornati.github.io/hass-mcp/tools/).
+
+## Quick start
+
+Create a long-lived access token in your Home Assistant profile, then add the server to
+your MCP client:
+
+```json
+{
+  "mcpServers": {
+    "hass-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "HA_URL", "-e", "HA_TOKEN",
+               "-e", "HASS_MCP_READ_ONLY", "mmornati/hass-mcp:latest"],
+      "env": {
+        "HA_URL": "http://homeassistant.local:8123",
+        "HA_TOKEN": "YOUR_LONG_LIVED_TOKEN",
+        "HASS_MCP_READ_ONLY": "true"
+      }
+    }
+  }
+}
+```
+
+Without Docker, replace `command` and `args` with
+`"command": "uvx", "args": ["--from", "git+https://github.com/mmornati/hass-mcp", "hass-mcp"]`.
+The `hass-mcp` package on PyPI is the original project, not this fork.
+
+This starts read-only: the write tools are hidden and every write is refused before it
+leaves the server. Remove `HASS_MCP_READ_ONLY` when you want the assistant to act.
+
+> The rest of this README is for developers and contributors. User documentation is on
+> [the website](https://mmornati.github.io/hass-mcp). For AI coding agents, see [AGENTS.md](AGENTS.md).
 
 ## About This Fork
 
@@ -14,7 +80,7 @@ This fork includes significant improvements:
 
 - **Modular Architecture**: Complete refactoring from monolithic files into a modular architecture with clear separation of concerns
 - **Comprehensive Testing**: Unit and integration tests with >80% coverage
-- **Enhanced Toolset**: 15 unified tools + specialized tools (consolidated from 92 original tools) across 20+ categories including entities, automations, devices, areas, scenes, scripts, integrations, helpers, calendars, notifications, webhooks, backups, blueprints, zones, tags, diagnostics, statistics, and more
+- **Enhanced Toolset**: 50 tools (consolidated from 92 specialized ones) across 20+ categories including entities, automations, devices, areas, scenes, scripts, integrations, helpers, calendars, notifications, webhooks, backups, blueprints, zones, tags, diagnostics, statistics, and more
 - **CI/CD Pipeline**: Automated testing, validation, and deployment
 - **Developer Tooling**: Pre-commit hooks, linting, type checking, and security scanning
 - **Documentation**: Comprehensive documentation site built with MkDocs
