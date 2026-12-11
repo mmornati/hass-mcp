@@ -1,0 +1,243 @@
+{% extends "main.html" %}
+
+{#
+  Landing page of the documentation site (docs/index.md uses this template).
+  Styles: docs/stylesheets/home.css. Every home, entity and value shown is invented.
+#}
+
+{% block tabs %}
+{{ super() }}
+<div class="hm">
+
+  <!-- Hero -->
+  <section class="hm-hero" aria-labelledby="hm-title">
+    <div class="hm-grid" aria-hidden="true"></div>
+    <div class="hm-wrap hm-hero__in">
+      <div class="hm-hero__copy">
+        <p class="hm-eyebrow">MCP server for Home Assistant · open source</p>
+        <h1 id="hm-title">Ask your home <em>why</em>,<br>not only <em>what</em>.</h1>
+        <p class="hm-lead">
+          Hass-MCP connects Claude, Cursor and any MCP client to Home Assistant. Fifty tools to
+          question, control, debug and configure your home, and a read-only mode that cannot
+          change anything.
+        </p>
+        <div class="hm-cta">
+          <a class="hm-btn hm-btn--primary" href="{{ 'getting-started/' | url }}">Get started
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4"/></svg></a>
+          <a class="hm-btn hm-btn--ghost" href="{{ 'tools/' | url }}">See the 50 tools</a>
+        </div>
+        <ul class="hm-facts">
+          <li>50 tools</li><li>REST and WebSocket</li><li>read-only mode</li><li>years of history</li>
+        </ul>
+      </div>
+
+      <figure class="hm-chat" aria-label="Illustration of a conversation: a question about an automation, the tools called, and the answer">
+        <div class="hm-chat__bar"><i></i><i></i><i></i><span>Claude · hass-mcp</span></div>
+        <div class="hm-chat__body">
+          <p class="hm-msg hm-msg--user hm-s1">Why didn't the hallway light turn on last night?</p>
+          <p class="hm-call hm-s2"><b>get_traces</b>(item_id=<q>automation.hallway_motion_light</q>)
+            <span>3 runs · last: <mark>failed_conditions</mark> at 23:42</span></p>
+          <p class="hm-call hm-s3"><b>get_traces</b>(run_id=<q>a1f3…</q>)
+            <span>condition/1 · <mark>false</mark> · sensor.hallway_illuminance = 41 lx (limit 30)</span></p>
+          <p class="hm-call hm-s4"><b>get_history</b>(entity_id=<q>sensor.hallway_illuminance</q>, start_time=<q>24h</q>)
+            <span>36 to 44 lx from 23:10 to 00:05</span></p>
+          <p class="hm-msg hm-msg--bot hm-s5">Motion was detected at 23:42, but the automation stopped at its
+            second condition: the hallway was at 41 lx and the limit is 30. The landing lamp was on, which
+            kept the reading above the limit. Raise the limit to 50, or exclude that lamp?</p>
+        </div>
+        <figcaption>Illustration. The home and its values are invented; the tools and their answers are real.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- What you can ask -->
+  <section class="hm-sec" aria-labelledby="hm-ask">
+    <div class="hm-wrap">
+      <p class="hm-eyebrow">What you can ask</p>
+      <h2 id="hm-ask">One sentence. The right tools, in the right order.</h2>
+      <p class="hm-lead">You do not learn tool names. You ask, and the assistant picks what it needs.</p>
+      <div class="hm-cards">
+        <article class="hm-card hm-rv">
+          <h3>"Is anything wrong at home?"</h3>
+          <p>Repairs, pending updates, integrations in error, unavailable devices, the system log.</p>
+          <code>get_system_info</code><code>diagnose</code><code>get_system_data</code>
+        </article>
+        <article class="hm-card hm-rv">
+          <h3>"Why did the heating start at 3 am?"</h3>
+          <p>The run's trace, step by step, with the trigger, each condition and what changed.</p>
+          <code>get_traces</code><code>get_logbook</code>
+        </article>
+        <article class="hm-card hm-rv">
+          <h3>"Compare this winter's consumption with last year's."</h3>
+          <p>Raw history, long-term statistics or VictoriaMetrics, chosen from the range you ask for.</p>
+          <code>get_history</code><code>get_metrics</code>
+        </article>
+        <article class="hm-card hm-rv">
+          <h3>"Create an automation for the porch light."</h3>
+          <p>Finds the entities, validates the configuration, then saves it. You read it before it exists.</p>
+          <code>search_entities</code><code>validate_automation_config_tool</code><code>manage_item</code>
+        </article>
+        <article class="hm-card hm-rv">
+          <h3>"Which Zigbee devices keep dropping off?"</h3>
+          <p>Link quality, last seen and availability for Zigbee, Z-Wave and Thread.</p>
+          <code>get_radio_info</code>
+        </article>
+        <article class="hm-card hm-rv">
+          <h3>"Add a temperature card to the kitchen view."</h3>
+          <p>Reads the dashboard as a summary, then one view, changes it and saves it back.</p>
+          <code>get_dashboard</code><code>manage_dashboard</code>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Safety -->
+  <section class="hm-sec hm-sec--dark" aria-labelledby="hm-safe">
+    <div class="hm-wrap hm-split">
+      <div>
+        <p class="hm-eyebrow">Safe on the home you live in</p>
+        <h2 id="hm-safe">Read-only means it cannot write. Not that it was asked not to.</h2>
+        <p class="hm-lead">
+          One setting, read when the server starts. No tool can turn it off, and the guarantee does
+          not depend on the model behaving.
+        </p>
+        <pre class="hm-pre"><code>HASS_MCP_READ_ONLY=true</code></pre>
+        <a class="hm-link" href="{{ 'read-only/' | url }}">How read-only mode works</a>
+      </div>
+      <ol class="hm-layers">
+        <li class="hm-rv"><span>1</span><div><h3>The tools disappear</h3>
+          <p>The 16 tools that only write are not exposed: the model never sees them. The 7 that do both
+            keep their reads and refuse their write actions.</p></div></li>
+        <li class="hm-rv"><span>2</span><div><h3>The transport refuses</h3>
+          <p>Every HTTP request and WebSocket command is checked against an allowlist of known reads
+            before it leaves the server. A tool classified wrongly still cannot write.</p></div></li>
+        <li class="hm-rv"><span>3</span><div><h3>Keys stay in the house</h3>
+          <p>Zigbee network keys and Thread datasets are never returned. Passwords and tokens in add-on
+            options are redacted. Blueprints are imported only from known <code>https</code> sources.</p></div></li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- Coverage -->
+  <section class="hm-sec" aria-labelledby="hm-cover">
+    <div class="hm-wrap">
+      <p class="hm-eyebrow">The whole of Home Assistant</p>
+      <h2 id="hm-cover">Not only entities and services.</h2>
+      <p class="hm-lead">
+        Much of Home Assistant has no REST endpoint. Hass-MCP also speaks its WebSocket API, so the
+        registries, traces, dashboards and the Supervisor are within reach.
+      </p>
+      <ul class="hm-cover">
+        <li class="hm-rv"><b>Entities</b><span>states, search, actions, descriptions</span></li>
+        <li class="hm-rv"><b>Automations</b><span>create, validate, trigger, trace</span></li>
+        <li class="hm-rv"><b>Scripts and scenes</b><span>read, write, run, activate</span></li>
+        <li class="hm-rv"><b>Registries</b><span>areas, floors, labels, devices, zones</span></li>
+        <li class="hm-rv"><b>History</b><span>minutes to years, three sources</span></li>
+        <li class="hm-rv"><b>Diagnostics</b><span>entities, conflicts, integration errors</span></li>
+        <li class="hm-rv"><b>Dashboards</b><span>views, cards, custom resources</span></li>
+        <li class="hm-rv"><b>Add-ons and updates</b><span>state, logs, install, HACS</span></li>
+        <li class="hm-rv"><b>Radios</b><span>Zigbee, Z-Wave JS, Thread</span></li>
+        <li class="hm-rv"><b>Helpers</b><span>nine types, values and settings</span></li>
+        <li class="hm-rv"><b>Calendars and to-do</b><span>events, lists, items</span></li>
+        <li class="hm-rv"><b>Cameras</b><span>look at what a camera sees</span></li>
+        <li class="hm-rv"><b>Backups</b><span>create, list, restore</span></li>
+        <li class="hm-rv"><b>Voice</b><span>Assist pipelines</span></li>
+        <li class="hm-rv"><b>Services and templates</b><span>any service, any Jinja2</span></li>
+        <li class="hm-rv"><b>Notifications and events</b><span>send, fire, webhooks</span></li>
+      </ul>
+      <div class="hm-stats">
+        <div><strong>50</strong><span>tools, down from 92, so the tool list costs fewer tokens</span></div>
+        <div><strong>24</strong><span>kinds of item behind three tools: list, get, manage</span></div>
+        <div><strong>3</strong><span>history sources, picked from the range you ask for</span></div>
+        <div><strong>7</strong><span>guided prompts for common jobs</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Install -->
+  <section class="hm-sec hm-sec--tint" aria-labelledby="hm-start">
+    <div class="hm-wrap hm-split hm-split--start">
+      <div>
+        <p class="hm-eyebrow">Two minutes</p>
+        <h2 id="hm-start">A token, a few lines of configuration.</h2>
+        <p class="hm-lead">
+          Create a long-lived access token in your Home Assistant profile, add the server to your MCP
+          client, and ask for your lights. Start read-only; remove the line when you want it to act.
+        </p>
+        <div class="hm-cta">
+          <a class="hm-btn hm-btn--primary" href="{{ 'getting-started/' | url }}">Installation guide</a>
+          <a class="hm-btn hm-btn--line" href="{{ config.repo_url }}">GitHub</a>
+        </div>
+        <p class="hm-note">Docker image <code>mmornati/hass-mcp</code>, or straight from the repository with
+          <code>uvx</code>. Runs over stdio, SSE or streamable HTTP.</p>
+      </div>
+      <div class="hm-tabs">
+        <input type="radio" name="hm-tab" id="hm-tab-docker" checked>
+        <label for="hm-tab-docker">Docker</label>
+        <input type="radio" name="hm-tab" id="hm-tab-uvx">
+        <label for="hm-tab-uvx">uvx</label>
+        <pre class="hm-pre hm-tab-docker" aria-label="MCP client configuration with Docker"><code>{
+  "mcpServers": {
+    "hass-mcp": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm",
+               "-e", "HA_URL", "-e", "HA_TOKEN",
+               "-e", "HASS_MCP_READ_ONLY",
+               "mmornati/hass-mcp:latest"],
+      "env": {
+        "HA_URL": "http://homeassistant.local:8123",
+        "HA_TOKEN": "YOUR_LONG_LIVED_TOKEN",
+        "HASS_MCP_READ_ONLY": "true"
+      }
+    }
+  }
+}</code></pre>
+        <pre class="hm-pre hm-tab-uvx" aria-label="MCP client configuration with uvx"><code>{
+  "mcpServers": {
+    "hass-mcp": {
+      "command": "uvx",
+      "args": ["--from",
+               "git+https://github.com/mmornati/hass-mcp",
+               "hass-mcp"],
+      "env": {
+        "HA_URL": "http://homeassistant.local:8123",
+        "HA_TOKEN": "YOUR_LONG_LIVED_TOKEN",
+        "HASS_MCP_READ_ONLY": "true"
+      }
+    }
+  }
+}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Closing -->
+  <section class="hm-sec hm-end">
+    <div class="hm-wrap">
+      <h2>Open source, MIT.</h2>
+      <p class="hm-lead">
+        Hass-MCP started as a fork of <a href="https://github.com/voska/hass-mcp">voska/hass-mcp</a> by
+        Matt Voska and has since been restructured and extended. Issues and pull requests are welcome.
+      </p>
+      <div class="hm-cta">
+        <a class="hm-btn hm-btn--primary" href="{{ 'tools/' | url }}">Tool reference</a>
+        <a class="hm-btn hm-btn--line" href="{{ 'read-only/' | url }}">Read-only mode</a>
+        <a class="hm-btn hm-btn--line" href="{{ 'history-metrics/' | url }}">Long-term data</a>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  (function () {
+    var els = document.querySelectorAll('.hm-rv');
+    if (!('IntersectionObserver' in window)) { els.forEach(function (e) { e.classList.add('is-in'); }); return; }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('is-in'); io.unobserve(en.target); } });
+    }, { rootMargin: '0px 0px -8% 0px' });
+    els.forEach(function (e, i) { e.style.transitionDelay = (i % 6) * 50 + 'ms'; io.observe(e); });
+  })();
+</script>
+{% endblock %}
+
+{% block content %}{% endblock %}

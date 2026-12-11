@@ -1,74 +1,30 @@
-# Tags Tools
+# Tags
 
-Manage RFID/NFC tags used for triggering automations in Home Assistant.
+Manage RFID and NFC tags, and find the automations each tag triggers.
 
-## Available Tools
+| To do this | Call |
+|------------|------|
+| List tags | `list_items(item_type="tag")` |
+| Read one tag | `get_item(item_type="tag", item_id="ABC123")` |
+| Create | `manage_item(action="create", item_type="tag", config={"tag_id": "ABC123", "name": "Front door"})` |
+| Delete | `manage_item(action="delete", item_type="tag", item_id="ABC123")` |
+| Find the automations a tag triggers | `get_tag_automations_tool(tag_id="ABC123")` |
 
-### `list_tags`
-
-List all RFID/NFC tags.
-
-**Example Usage:**
-```
-User: "What tags do I have configured?"
-Claude: [Uses list_tags]
-✅ Tags:
-- ABC123 (Front Door Key)
-- XYZ789 (Office Access Card)
-...
-```
-
-### `create_tag`
-
-Create a new tag.
-
-**Parameters:**
-- `tag_id` (required): Unique tag ID (e.g., `ABC123`)
-- `name` (required): Display name for the tag
-
-**Example Usage:**
-```
-User: "Create a new tag called 'Garage Key' with ID 'DEF456'"
-Claude: [Uses create_tag]
-✅ Tag created successfully
-```
-
-### `delete_tag`
-
-Delete a tag.
-
-**Parameters:**
-- `tag_id` (required): The tag ID to delete
-
-### `get_tag_automations`
-
-Find automations triggered by a specific tag.
-
-**Parameters:**
-- `tag_id` (required): The tag ID
-
-**Example Usage:**
 ```
 User: "What automations are triggered by tag ABC123?"
-Claude: [Uses get_tag_automations]
-✅ Automations triggered by tag ABC123:
+Claude: [Uses get_tag_automations_tool]
+Automations triggered by tag ABC123:
 - automation.front_door_unlock (enabled)
 - automation.lights_on (enabled)
 ```
 
-## Use Cases
+`manage_item` is hidden in [read-only mode](read-only.md); listing tags and finding their
+automations still works.
 
-### Tag Management
+## Things to ask
 
 ```
 "List all my tags"
-"Create a new tag for the garage"
-"Delete tag ABC123"
-```
-
-### Automation Dependencies
-
-```
-"What automations use tag XYZ789?"
-"Show me all tags that trigger automations"
+"Create a tag for the garage"
+"Which tags do not trigger any automation?"
 ```

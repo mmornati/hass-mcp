@@ -1,66 +1,34 @@
-# Zones Tools
+# Zones
 
-Manage zones for location tracking in Home Assistant.
+Manage the zones Home Assistant uses for location tracking.
 
-## Available Tools
+| To do this | Call |
+|------------|------|
+| List zones | `list_items(item_type="zone")` |
+| Read one zone | `get_item(item_type="zone", item_id="work")` |
+| Create | `manage_item(action="create", item_type="zone", config={...})` |
+| Update | `manage_item(action="update", item_type="zone", item_id="...", config={...})` |
+| Delete | `manage_item(action="delete", item_type="zone", item_id="...")` |
 
-### `list_zones`
-
-List all zones.
-
-**Example Usage:**
-```
-User: "What zones do I have configured?"
-Claude: [Uses list_zones]
-✅ Zones:
-- Home (52.5200, 13.4050)
-- Work (52.5300, 13.4100)
-...
-```
-
-### `create_zone`
-
-Create a new zone.
-
-**Parameters:**
-- `zone_id` (required): Unique zone ID
-- `name` (required): Zone name
-- `latitude` (required): Latitude
-- `longitude` (required): Longitude
-- `radius` (optional): Zone radius in meters
-
-**Example Usage:**
-```
-User: "Create a zone called 'Gym' at coordinates 52.5400, 13.4200"
-Claude: [Uses create_zone]
-✅ Zone created successfully
-```
-
-### `update_zone`
-
-Update an existing zone.
-
-**Parameters:**
-- `zone_id` (required): The zone ID to update
-- `name` (optional): New zone name
-- `latitude` (optional): New latitude
-- `longitude` (optional): New longitude
-- `radius` (optional): New radius
-
-### `delete_zone`
-
-Delete a zone.
-
-**Parameters:**
-- `zone_id` (required): The zone ID to delete
-
-## Use Cases
-
-### Zone Management
+`config` keys: `name`, `latitude`, `longitude`, `radius` (metres), `icon`, `passive`. For an
+update, give only the keys to change.
 
 ```
-"List all my zones"
-"Create a zone for the gym"
-"Update the Home zone location"
-"Delete the old Work zone"
+User: "Create a zone called Gym at 52.5400, 13.4200 with a 100 m radius"
+Claude: [Uses manage_item with action="create", item_type="zone",
+         config={"name": "Gym", "latitude": 52.54, "longitude": 13.42, "radius": 100}]
+Zone created
+```
+
+Zones are read over Home Assistant's WebSocket API. The `home` zone defined in the general
+settings can be read but is changed in Home Assistant's settings, not here.
+
+`manage_item` is hidden in [read-only mode](read-only.md).
+
+## Things to ask
+
+```
+"What zones do I have configured?"
+"Make the Work zone 50 metres wider"
+"Who is at home right now?"
 ```

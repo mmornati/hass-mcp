@@ -6,6 +6,7 @@ name: Documentation Preview
     paths:
       - 'docs/**'
       - 'mkdocs.yml'
+      - 'overrides/**'
       - 'docs/requirements.txt'
       - '.github/workflows/docs-preview.yml'
 

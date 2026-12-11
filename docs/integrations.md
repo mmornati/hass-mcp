@@ -4,44 +4,27 @@ Manage Home Assistant integrations - list, configure, and reload them.
 
 ## Available Tools
 
-### `list_integrations`
+### Listing and reading
 
-List all configured integrations.
+| To do this | Call |
+|------------|------|
+| List integrations | `list_items(item_type="integration")` (optional `domain`) |
+| Read one integration | `get_item(item_type="integration", item_id="<entry ID>")` |
+| Enable, disable, reload, delete | `manage_item(action="...", item_type="integration", item_id="<entry ID>")` |
+| Errors reported by integrations | `diagnose(type="integration_errors")` |
 
-**Example Usage:**
+`get_item` returns the integration's domain, state (`loaded`, `setup_error`...) and
+options. Credentials stored in the configuration are never returned.
+
 ```
 User: "What integrations are configured in my Home Assistant?"
-Claude: [Uses list_integrations]
-✅ Integrations:
+Claude: [Uses list_items with item_type="integration"]
 - MQTT (loaded)
 - Philips Hue (loaded)
 - TP-Link (loaded)
-...
 ```
 
-### `get_integration_config`
-
-Get detailed configuration for a specific integration.
-
-**Parameters:**
-- `entry_id` (required): The integration entry ID
-
-**Returns:**
-- Integration domain
-- Configuration details
-- State (loaded, setup_error, etc.)
-- Options and preferences
-
-**Example Usage:**
-```
-User: "Show me the MQTT integration configuration"
-Claude: [Uses get_integration_config]
-✅ MQTT Integration:
-   State: loaded
-   Config: ...
-```
-
-### `reload_integration`
+### `reload_integration_tool`
 
 Reload an integration.
 
@@ -51,7 +34,7 @@ Reload an integration.
 **Example Usage:**
 ```
 User: "Reload the MQTT integration"
-Claude: [Uses reload_integration]
+Claude: [Uses reload_integration_tool]
 ✅ Integration 'MQTT' reloaded
 ```
 

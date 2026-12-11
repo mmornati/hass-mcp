@@ -4,21 +4,19 @@ Manage calendar entities and events in Home Assistant.
 
 ## Available Tools
 
-### `list_calendars`
+### Listing calendars
 
-List all calendar entities.
+`list_items(item_type="calendar")` lists the calendar entities;
+`get_item(item_type="calendar", item_id="...")` returns one.
 
-**Example Usage:**
 ```
 User: "What calendars do I have?"
-Claude: [Uses list_calendars]
-✅ Calendars:
+Claude: [Uses list_items with item_type="calendar"]
 - calendar.google (Google Calendar)
 - calendar.local (Local Calendar)
-...
 ```
 
-### `get_calendar_events`
+### `get_calendar_events_tool`
 
 Get events from a calendar for a date range.
 
@@ -30,14 +28,14 @@ Get events from a calendar for a date range.
 **Example Usage:**
 ```
 User: "Show me events from calendar.google for the next week"
-Claude: [Uses get_calendar_events]
+Claude: [Uses get_calendar_events_tool]
 ✅ Calendar Events:
 - 2025-01-16 10:00 - Meeting
 - 2025-01-17 14:00 - Doctor Appointment
 ...
 ```
 
-### `create_calendar_event`
+### `create_calendar_event_tool`
 
 Create a new calendar event.
 
@@ -51,7 +49,7 @@ Create a new calendar event.
 **Example Usage:**
 ```
 User: "Create a calendar event for a meeting tomorrow at 10 AM"
-Claude: [Uses create_calendar_event]
+Claude: [Uses create_calendar_event_tool]
 ✅ Event created successfully:
    Title: Meeting
    Start: 2025-01-16T10:00:00

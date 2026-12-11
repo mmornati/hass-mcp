@@ -298,7 +298,7 @@ For users who prefer Python or need more control:
      "mcpServers": {
        "hass-mcp": {
          "command": "uvx",
-         "args": ["-m", "hass-mcp"],
+         "args": ["--from", "git+https://github.com/mmornati/hass-mcp", "hass-mcp"],
          "env": {
            "HA_URL": "http://homeassistant.local:8123",
            "HA_TOKEN": "YOUR_LONG_LIVED_TOKEN"
@@ -347,7 +347,7 @@ Once configured, verify the connection by asking Claude:
 
 > "List all the lights in my Home Assistant instance"
 
-If the MCP server is working correctly, Claude will use the `list_entities` tool and display your lights.
+If the MCP server is working correctly, Claude will use the `search_entities` tool and display your lights.
 
 ## Troubleshooting
 
