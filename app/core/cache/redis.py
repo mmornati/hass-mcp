@@ -39,6 +39,10 @@ from app.core.redact import redact_text
 
 logger = logging.getLogger(__name__)
 
+# Every key written by this backend starts with this, so that a Redis database shared
+# with other applications is never read, listed or cleared beyond our own entries.
+KEY_NAMESPACE = "hass-mcp:"
+
 
 class RedisCacheBackend(CacheBackend):
     """
@@ -109,10 +113,21 @@ class RedisCacheBackend(CacheBackend):
                 await self._client.ping()
                 logger.info(f"Connected to Redis at {redact_text(self.url)}")
             except Exception as e:
-                logger.error(f"Failed to connect to Redis: {e}", exc_info=True)
+                self._client = None
+                self._connection_pool = None
+                logger.warning(f"Failed to connect to Redis: {type(e).__name__}")
                 raise
 
         return self._client
+
+    async def connect(self) -> None:
+        """Open the connection now, and raise if the server cannot be reached."""
+        await self._get_client()
+
+    @staticmethod
+    def _key(key: str) -> str:
+        """The key as stored in Redis."""
+        return f"{KEY_NAMESPACE}{key}"
 
     def _serialize(self, value: Any) -> bytes:
         """
@@ -183,7 +198,7 @@ class RedisCacheBackend(CacheBackend):
         """
         try:
             client = await self._get_client()
-            data = await client.get(key)
+            data = await client.get(self._key(key))
 
             if data is None:
                 return None
@@ -211,10 +226,10 @@ class RedisCacheBackend(CacheBackend):
 
             if ttl and ttl > 0:
                 # Use SETEX for set with expiration
-                await client.setex(key, ttl, data)
+                await client.setex(self._key(key), ttl, data)
             else:
                 # Set without expiration
-                await client.set(key, data)
+                await client.set(self._key(key), data)
         except (RedisConnectionError, RedisTimeoutError, RedisError, ValueError) as e:
             logger.warning(f"Redis set error for key '{key}': {e}", exc_info=True)
         except Exception as e:
@@ -229,7 +244,7 @@ class RedisCacheBackend(CacheBackend):
         """
         try:
             client = await self._get_client()
-            await client.delete(key)
+            await client.delete(self._key(key))
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
             logger.warning(f"Redis delete error for key '{key}': {e}", exc_info=True)
         except Exception as e:
@@ -239,8 +254,16 @@ class RedisCacheBackend(CacheBackend):
         """Clear all entries from the cache."""
         try:
             client = await self._get_client()
-            # Use FLUSHDB to clear current database (not FLUSHALL which clears all databases)
-            await client.flushdb()
+            # Delete our own keys only. FLUSHDB would also remove whatever else is
+            # stored in the same Redis database.
+            batch: list[Any] = []
+            async for key in client.scan_iter(match=f"{KEY_NAMESPACE}*"):
+                batch.append(key)
+                if len(batch) >= 500:
+                    await client.delete(*batch)
+                    batch = []
+            if batch:
+                await client.delete(*batch)
             logger.info("Redis cache cleared")
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
             logger.warning(f"Redis clear error: {e}", exc_info=True)
@@ -259,7 +282,7 @@ class RedisCacheBackend(CacheBackend):
         """
         try:
             client = await self._get_client()
-            result = await client.exists(key)
+            result = await client.exists(self._key(key))
             return bool(result)
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
             logger.warning(f"Redis exists error for key '{key}': {e}", exc_info=True)
@@ -285,22 +308,10 @@ class RedisCacheBackend(CacheBackend):
         try:
             client = await self._get_client()
             keys: list[str] = []
-
-            if pattern:
-                # Use SCAN for pattern matching (non-blocking, production-safe)
-                async for key in client.scan_iter(match=pattern):
-                    if isinstance(key, bytes):
-                        keys.append(key.decode("utf-8"))
-                    else:
-                        keys.append(key)
-            else:
-                # Get all keys (use SCAN with no pattern)
-                async for key in client.scan_iter():
-                    if isinstance(key, bytes):
-                        keys.append(key.decode("utf-8"))
-                    else:
-                        keys.append(key)
-
+            # SCAN, not KEYS: it does not block the server.
+            async for key in client.scan_iter(match=self._key(pattern or "*")):
+                name = key.decode("utf-8") if isinstance(key, bytes) else key
+                keys.append(name.removeprefix(KEY_NAMESPACE))
             return keys
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
             logger.warning(f"Redis keys error for pattern '{pattern}': {e}", exc_info=True)
@@ -330,14 +341,14 @@ class RedisCacheBackend(CacheBackend):
         Get the current number of cache entries asynchronously.
 
         Returns:
-            Number of entries in the current Redis database
-
-        Note:
-            Uses DBSIZE command which is fast and accurate for the current database.
+            Number of entries this backend stored in Redis
         """
         try:
             client = await self._get_client()
-            return await client.dbsize()
+            count = 0
+            async for _ in client.scan_iter(match=f"{KEY_NAMESPACE}*"):
+                count += 1
+            return count
         except Exception as e:
             logger.warning(f"Redis size error: {e}", exc_info=True)
             return -1

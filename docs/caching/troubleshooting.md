@@ -20,9 +20,9 @@ The Python snippets on this page run inside the server process (a test or a debu
 
 3. **Is the same call repeated?** A hit needs the same function, the same arguments and less time than the TTL between two calls. Two different searches are two entries.
 
-4. **Is the result stored at all?** Errors are not stored. Entity states `unknown` and `unavailable` are not stored. Data outside the [cached list](user-guide.md#what-is-cached) is never stored.
+4. **Is the result stored at all?** Errors are not stored. Entity states `unknown` and `unavailable` are not stored. Data outside the [cached list](user-guide.md#what-is-cached) is never stored. A function whose TTL is 0 or less, for example from an `endpoints` entry in the configuration file, is not stored either.
 
-5. **Redis unreachable?** With the Redis backend and a server that does not answer, every lookup logs `Redis get error` and counts as a miss.
+5. **Redis unreachable?** If the Redis server does not answer when the cache is first used, the server falls back to memory and the statistics show `backend: memory`. If it stops answering later, every lookup logs `Redis get error` and counts as a miss.
 
 From Python:
 
@@ -44,19 +44,17 @@ print(await manager.keys())
 
 **Causes and actions**:
 
-1. **The change was made outside Hass-MCP.** Changes in the Home Assistant UI, by automations or by other clients do not invalidate anything. The answer is refreshed when the TTL ends: up to 1 hour for areas, floors, labels, zones, blueprints and core configuration, 30 minutes for automations, scripts, scenes, devices, helpers and tags, 5 minutes for integrations and registries.
+1. **The change was made outside Hass-MCP.** Changes in the Home Assistant UI, by automations or by other clients do not invalidate anything. The answer is refreshed when the TTL ends: up to 1 hour for areas, floors, labels, zones, blueprints and core configuration, 30 minutes for automations, scripts, scenes, devices, helpers and tags, 5 minutes for integrations and registries, 1 minute for entity states and entity lists. An `endpoints` entry in the configuration file changes these lifetimes.
 
-2. **The state comes from an entity list.** Lean entity lists (used by `search_entities` keyword search) hold a `state` field and are cached for 30 minutes. A service call does not clear them. Read the entity with `get_entity` for a state that is at most 1 minute old.
+2. **The data has no invalidation.** System entries (version, core configuration, loaded components) are never cleared by a write.
 
-3. **The data has no invalidation.** Device entries, blueprint entries and system entries are never cleared by a write. Importing a blueprint, for example, does not refresh the blueprint list before its TTL ends.
-
-4. **Several server processes with the memory backend.** Each process has its own cache. A write through one process does not clear the cache of another. Use the Redis backend to share one cache.
+3. **Several server processes with the memory backend.** Each process has its own cache. A write through one process does not clear the cache of another. Use the Redis backend to share one cache.
 
 To clear the cache:
 
 - **Memory backend**: restart the server.
 - **File backend**: stop the server and empty the cache directory.
-- **Redis backend**: flush the cache database.
+- **Redis backend**: `redis-cli --scan --pattern 'hass-mcp:*' | xargs redis-cli del`. `FLUSHDB` is not needed.
 - **From Python**:
 
 ```python
@@ -73,7 +71,7 @@ If stale answers are not acceptable, set `HASS_MCP_CACHE_ENABLED=false`.
 
 **Symptoms**: `statistics.hit_rate` is low; `health.warning` says `Low cache hit rate`.
 
-The warning appears under 0.5, and also right after start when there is no hit yet. A low rate is not an error. It means calls are rarely repeated within their TTL.
+The warning appears when the rate is under 0.5 and at least 20 lookups have been counted. A low rate is not an error. It means calls are rarely repeated within their TTL.
 
 Look at `per_endpoint` to see where the misses are:
 
@@ -88,7 +86,7 @@ for name, endpoint in stats["per_endpoint"].items():
 Usual reasons:
 
 - arguments differ between calls (every parameter is part of the key);
-- `entities:get_entity_state` is cleared by every service call that targets an entity;
+- the entity entries (`entities:get_entity_state`, `entities:get_entities`, `entities:summarize_domain`) are cleared by every service call that did not return an error;
 - the session is short.
 
 ### High Memory Usage
@@ -103,15 +101,20 @@ The memory backend limits the number of entries, not their size. Large entries a
 
 ### Cache Full Warning
 
-`health.warning` says `Cache is nearly full` when the memory backend holds 90 % or more of `HASS_MCP_CACHE_MAX_SIZE`. The cache keeps working: each new entry removes the one that was inserted first. Raise `HASS_MCP_CACHE_MAX_SIZE` if useful entries are being removed.
+`health.warning` says `Cache is nearly full` when the memory backend holds 90 % or more of `HASS_MCP_CACHE_MAX_SIZE` (`health.status` is `warning`), and `Cache is almost full` at 95 % or more (`critical`). The cache keeps working: each new entry removes the one that was inserted first. Raise `HASS_MCP_CACHE_MAX_SIZE` if useful entries are being removed.
 
 ## Backend-Specific Issues
 
 ### Redis
 
-**The server uses memory instead of Redis.** The log says `Redis package not installed`. Install it with `uv sync --extra redis` or `uv pip install redis`. The published Docker images do not contain it.
+**The server uses memory instead of Redis.** The statistics show `backend: memory`. The log gives one of two reasons:
 
-**Lookups fail.** The log shows `Failed to connect to Redis` or `Redis get error`. The backend does not fall back to memory in this case. Check:
+- `Redis package not installed`: install it with `uv sync --extra redis` or `uv pip install redis`. The published Docker images do not contain it.
+- `Redis cache backend unavailable (...). Falling back to memory backend.`: the Redis server could not be reached when the cache was first used. Fix the connection and restart the server; it does not try Redis again by itself.
+
+**Lookups fail.** The log shows `Redis get error`. The Redis server was reached at first and went away later; the backend does not fall back to memory in this case.
+
+For both connection problems, check:
 
 ```bash
 echo $HASS_MCP_CACHE_REDIS_URL
@@ -121,9 +124,7 @@ redis-cli -u "$HASS_MCP_CACHE_REDIS_URL" ping
 - If the variable is empty, the server uses `redis://localhost:6379/0`. `REDIS_URL` is not read.
 - For a password, use `redis://user:password@host:port/db`. For TLS, use `rediss://`.
 
-**Other data disappeared from Redis.** Clearing the cache runs `FLUSHDB` on the configured database. Give the cache its own database number.
-
-**The statistics show `size: -1`.** The Redis backend does not report its size through the statistics. Use `redis-cli -n <db> DBSIZE`.
+**The statistics show `size: -1`.** The Redis backend does not report its size through the statistics, and the `health` size fields are `null`. Count the entries with `len(await manager.keys())`, or with `redis-cli --scan --pattern 'hass-mcp:*' | wc -l`.
 
 ### File Backend
 
@@ -148,7 +149,7 @@ removed = await manager.cleanup_expired()
 print(removed)
 ```
 
-**The statistics show `size: -1`.** The file backend does not report its size through the statistics. Count the entries with `len(await manager.keys())`.
+**The statistics show `size: -1`.** The file backend does not report its size through the statistics, and the `health` size fields are `null`. Count the entries with `len(await manager.keys())`.
 
 ### Memory Backend
 
@@ -158,13 +159,13 @@ print(removed)
 
 ## Configuration Issues
 
-**`ValueError` at start.** `HASS_MCP_CACHE_DEFAULT_TTL` and `HASS_MCP_CACHE_MAX_SIZE` must be integers.
+**`HASS_MCP_CACHE_DEFAULT_TTL` or `HASS_MCP_CACHE_MAX_SIZE` is ignored.** A value that is not an integer is replaced by the default (`300` or `1000`).
 
 **`Cache config file not found`.** The path in `HASS_MCP_CACHE_CONFIG_FILE` does not exist.
 
 **A YAML configuration file is ignored.** The log says `YAML file detected but PyYAML not installed`. Install PyYAML or use JSON.
 
-**A TTL setting has no effect.** `HASS_MCP_CACHE_DEFAULT_TTL` and the `endpoints` key do not change built-in TTLs. See [Per-Endpoint TTL](configuration.md#per-endpoint-ttl-endpoints).
+**A TTL setting has no effect.** `HASS_MCP_CACHE_DEFAULT_TTL` does not change built-in TTLs; the `endpoints` key of the configuration file does. An `endpoints` entry is ignored when its name is not a module of `app/api/` (`entities`) or a module and a function (`entities.get_entity_state`), or when its value is not an integer. Entries stored before the change keep their old lifetime. See [Per-Endpoint TTL](configuration.md#per-endpoint-ttl-endpoints).
 
 **A setting in the file has no effect.** An environment variable with the same meaning overrides it.
 

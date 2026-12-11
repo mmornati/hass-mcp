@@ -70,25 +70,35 @@ The server creates the directory with mode 700.
 **A:**
 
 - **1 hour**: version, core configuration, areas, floors, labels, zones, blueprints
-- **30 minutes**: automations, scripts, scenes, devices, helpers, tags, entity lists in lean form
+- **30 minutes**: automations, scripts, scenes, devices, helpers, tags
 - **5 minutes**: integrations, entity and device registries, dashboard list, entities of an area, device statistics
-- **1 minute**: the state of one entity, entity lists with full attributes, domain summaries
+- **1 minute**: the state of one entity, entity lists, domain summaries
 
 The [User Guide](user-guide.md#what-is-cached) has the full list.
 
 #### Q: Can I change the TTL of built-in data?
 
-**A:** Not by configuration. Each built-in function sets its TTL in code. `HASS_MCP_CACHE_DEFAULT_TTL` and the `endpoints` key of the configuration file only apply to functions decorated with `@cached` and no `ttl`, and no built-in function is written that way. To change a TTL, edit the decorator in `app/api/`.
+**A:** Yes, with the `endpoints` key of the [configuration file](configuration.md#per-endpoint-ttl-endpoints). It takes a module name (`entities`) or a module and a function (`entities.get_entity_state`), and wins over the TTL written in the code. A TTL of 0 turns caching off for that endpoint. For example:
+
+```json
+{
+  "endpoints": {
+    "entities.get_entity_state": { "ttl": 5 }
+  }
+}
+```
+
+`HASS_MCP_CACHE_DEFAULT_TTL` does not do this: it only applies to a function decorated with `@cached` and no `ttl`, and no built-in function is written that way.
 
 #### Q: Can an entity state be out of date?
 
-**A:** Yes, within these limits. The state of one entity (`get_entity`) is cached for 1 minute. Lean entity lists, which `search_entities` uses for keyword search, contain a `state` field and are cached for 30 minutes. For a current state, read the entity itself.
+**A:** Yes, by up to 1 minute. Single states, entity lists and domain summaries are all cached for 1 minute, and all cleared after a service call made through Hass-MCP. A change made outside Hass-MCP is seen when the minute ends.
 
 ## Performance Questions
 
 #### Q: What hit rate should I expect?
 
-**A:** There is no reference figure. The hit rate depends on how often the same function is called with the same arguments within its TTL. A short session that asks many different questions has a low hit rate, and that is normal. The health block reports a warning under 50 %.
+**A:** There is no reference figure. The hit rate depends on how often the same function is called with the same arguments within its TTL. A short session that asks many different questions has a low hit rate, and that is normal. The health block reports a warning under 50 %, once at least 20 lookups have been counted.
 
 #### Q: How much memory does caching use?
 
@@ -117,10 +127,12 @@ print(f"Hit rate: {stats['statistics']['hit_rate']:.2%}")
 
 **A:** When a change is made through Hass-MCP:
 
-- **Entity states**: after `entity_action` or a service call whose data contains `entity_id`
+- **Entity states, entity lists, domain summaries**: after `entity_action` or any service call that did not return an error
 - **Automations, scenes, scripts**: after create, update or delete
 - **Areas, floors, labels, zones, tags, helpers, dashboards**: after their write operations
+- **Blueprints**: after an import
 - **Registries and integrations**: after their write operations
+- **Devices**: after a registry, area or integration write
 
 See [What Clears the Cache](user-guide.md#what-clears-the-cache).
 
@@ -130,7 +142,7 @@ See [What Clears the Cache](user-guide.md#what-clears-the-cache).
 
 #### Q: Can I clear the cache from the MCP client?
 
-**A:** No. There is no tool for it. Restart the server (memory backend), delete the cache directory content (file backend) or flush the cache database (Redis backend). From Python in the server process:
+**A:** No. There is no tool for it. Restart the server (memory backend), delete the cache directory content (file backend) or delete the keys that start with `hass-mcp:` (Redis backend, see the [User Guide](user-guide.md#without-python)). From Python in the server process:
 
 ```python
 from app.core.cache.manager import get_cache_manager
@@ -144,7 +156,7 @@ await manager.clear()                    # everything
 
 **A:** A key prefix followed by `*`:
 
-- `entities:*`: every entity entry
+- `entities:*`: every entity entry (single states, lists, domain summaries)
 - `entities:state:*`: the cached state of every single entity
 - `automations:*`: every automation entry
 
@@ -166,7 +178,7 @@ See the [Troubleshooting Guide](troubleshooting.md).
 
 #### Q: The Redis connection fails. What happens?
 
-**A:** If the `redis` package is missing, the server uses the memory backend. If the package is installed but the server cannot be reached, the Redis backend stays selected, each lookup logs a warning, and every call goes to Home Assistant. Check the URL and `redis-cli ping`.
+**A:** If the `redis` package is missing, the server uses the memory backend. If the Redis server cannot be reached when the cache is first used, the server logs one warning and also uses the memory backend; the statistics then show `backend: memory`. If Redis goes away later, the Redis backend stays selected, each lookup logs a warning, and every call goes to Home Assistant. Check the URL and `redis-cli ping`, then restart the server.
 
 ## Development Questions
 
@@ -206,6 +218,10 @@ See the [Developer Guide](developer-guide.md) for both, and for testing.
 #### Q: What happens if the file backend cannot start?
 
 **A:** If `aiofiles` is missing or the directory cannot be created, the server logs a warning and uses the memory backend.
+
+#### Q: Can the cache share a Redis database with other applications?
+
+**A:** Yes. Every key is stored under the prefix `hass-mcp:`, and clearing the cache deletes only those keys.
 
 #### Q: Can several server processes share a cache?
 

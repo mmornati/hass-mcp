@@ -17,15 +17,18 @@ logger = logging.getLogger(__name__)
 def should_invalidate_entity_cache(
     args: tuple[Any, ...], kwargs: dict[str, Any], result: Any
 ) -> bool:
-    """Determine if entity cache should be invalidated based on service call."""
-    # Check if this service call affects an entity
-    data = kwargs.get("data") or (args[2] if len(args) > 2 else None)
-    return isinstance(data, dict) and "entity_id" in data
+    """Clear cached states after any service call that went through.
+
+    A service can change states without naming an entity in its data: it can target an
+    area, a device or a label, or be a scene or a script. Only a failed call is skipped.
+    """
+    return not (isinstance(result, dict) and "error" in result)
 
 
 @handle_api_errors
 @invalidate_cache(
-    pattern="entities:state:*",
+    # Single states, entity lists and domain summaries all carry states.
+    chain="entity_action",
     condition=should_invalidate_entity_cache,
 )
 async def call_service(

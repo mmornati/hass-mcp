@@ -133,7 +133,7 @@ See [History & Long-Term Data](docs/history-metrics.md).
 ## Caching System
 
 Hass-MCP keeps the answers to some reads for a fixed time, so that repeated questions do
-not cause repeated requests: one minute for an entity state, thirty minutes for
+not cause repeated requests: one minute for entity states and lists, thirty minutes for
 automations, scripts and devices, an hour for areas, zones and the system configuration.
 A tool that changes something clears the related entries. Logs, history, statistics and
 other live data are never cached. If the cache fails, the call goes to Home Assistant.

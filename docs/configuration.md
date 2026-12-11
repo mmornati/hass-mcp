@@ -48,7 +48,7 @@ Hass-MCP uses the following environment variables:
   - Options: `true`, `false`, `1`, `0`, `yes`, `no`
 - **`HASS_MCP_CACHE_BACKEND`**: Cache backend type (default: `memory`)
   - Options: `memory`, `redis`, `file`
-- **`HASS_MCP_CACHE_DEFAULT_TTL`**: TTL in seconds for a cached function that sets none (default: `300`). The built-in data has fixed lifetimes
+- **`HASS_MCP_CACHE_DEFAULT_TTL`**: TTL in seconds for a cached function that sets none (default: `300`). The built-in data has its own lifetimes, which the `endpoints` key of the cache configuration file can change
 - **`HASS_MCP_CACHE_MAX_SIZE`**: Maximum number of entries, memory backend only (default: `1000`)
 - **`HASS_MCP_CACHE_REDIS_URL`**: Redis URL for Redis backend (optional)
   - Example: `redis://localhost:6379/0`
@@ -230,8 +230,8 @@ For remote Home Assistant instances:
 
 ## Cache Configuration
 
-Hass-MCP keeps the answers to some reads for a fixed time (one minute for an entity
-state, thirty minutes for automations, an hour for areas) and clears them when a tool
+Hass-MCP keeps the answers to some reads for a fixed time (one minute for entity
+states and entity lists, thirty minutes for automations, an hour for areas) and clears them when a tool
 changes the data. It is on by default, in memory, and needs no setting.
 
 ```bash
@@ -243,8 +243,9 @@ export HASS_MCP_CACHE_MAX_SIZE=1000    # entries, memory backend only
 The Redis and file backends need an extra (`uv sync --extra redis` or `--extra file`);
 the published Docker images do not include them. A configuration file (JSON or YAML,
 `HASS_MCP_CACHE_CONFIG_FILE`) holds the same settings, with environment variables taking
-priority. The lifetimes of the built-in data are fixed in the code:
-`HASS_MCP_CACHE_DEFAULT_TTL` only applies to a cached function that sets none.
+priority. The lifetimes of the built-in data are set in the code, and the `endpoints`
+key of the configuration file changes them. `HASS_MCP_CACHE_DEFAULT_TTL` only applies to a
+cached function that sets none.
 
 An assistant can read the cache statistics with the `get_system_data` tool
 (`data_type="cache_statistics"`); it cannot change the configuration.
@@ -292,5 +293,5 @@ Every setting, the file format and each backend are described in
 
 **Solution**:
 - Verify JSON/YAML syntax is correct
-- Check that TTL values are positive integers
+- Check that TTL values are integers (a TTL of 0 means "not cached")
 - Ensure backend type is one of: `memory`, `redis`, `file`

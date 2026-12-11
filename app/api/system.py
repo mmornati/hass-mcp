@@ -722,9 +722,11 @@ async def get_cache_statistics() -> dict[str, Any]:
     }
 
     # Add size information if available
-    if cache._backend and hasattr(cache._backend, "size"):
-        current_size = cache._backend.size()
-        max_size = cache._config.get_max_size()
+    size_of = getattr(cache._backend, "size", None)
+    current_size = size_of() if callable(size_of) else -1
+    max_size = cache._config.get_max_size()
+    # Only the memory backend has a size limit; the others report -1.
+    if current_size >= 0 and getattr(cache._backend, "max_size", None) is not None:
         health["size_limit"] = max_size
         health["current_size"] = current_size
         health["size_usage_percent"] = round(
@@ -732,20 +734,22 @@ async def get_cache_statistics() -> dict[str, Any]:
         )
 
         # Warn if cache is getting full
-        if current_size >= max_size * 0.9:
-            health["status"] = "warning"
-            health["warning"] = "Cache is nearly full"
-        elif current_size >= max_size * 0.95:
+        if current_size >= max_size * 0.95:
             health["status"] = "critical"
             health["warning"] = "Cache is almost full"
+        elif current_size >= max_size * 0.9:
+            health["status"] = "warning"
+            health["warning"] = "Cache is nearly full"
     else:
         health["size_limit"] = None
         health["current_size"] = None
         health["size_usage_percent"] = None
 
     # Check hit rate
+    # A rate over a handful of requests says nothing, least of all at startup.
     hit_rate = metrics.hit_rate()
-    if hit_rate < 0.5:
+    requests = stats["statistics"].get("total_requests", 0)
+    if requests >= 20 and hit_rate < 0.5:
         health["status"] = "warning" if health["status"] == "healthy" else health["status"]
         if "warning" not in health:
             health["warning"] = "Low cache hit rate"

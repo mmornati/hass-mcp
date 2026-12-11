@@ -57,7 +57,7 @@ step "Same read within the minute: a hit" {
 }
 
 step "A write clears what it changed" {
-  desc "The service call is sent first. When it names an entity, the cached entity states are removed."
+  desc "The service call is sent first. If it went through, cached states, entity lists and summaries are removed."
   state backend [badge: "CLEARED", color: orange]
   animate tool --> write : "light.turn_off" [desc: "The light is switched off"]
   animate write <-> ha : "POST /api/services/…" [desc: "The write goes to Home Assistant before anything is cleared"] {
@@ -65,7 +65,7 @@ step "A write clears what it changed" {
       {"entity_id": "light.living_room"}
     ```
   }
-  animate write --> manager : "entities:state:*" [color: orange, desc: "Every key that matches the pattern is removed"]
+  animate write --> manager : "entities:*" [color: orange, desc: "Every key that matches the pattern is removed"]
   animate manager --> backend : "Delete" [color: orange, desc: "The next read of the light will be a miss, and will see off"]
   animate write --> tool : "Done" [desc: "The result of the service call"]
 }

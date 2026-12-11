@@ -4,7 +4,7 @@
 
 This page explains how to switch cache backend and how to move settings between environment variables and a configuration file. Caching is on by default, so there is nothing to migrate to start using it.
 
-Cached data is never worth migrating. It is a copy of what Home Assistant holds, and the longest lifetime is one hour. Every switch below starts with an empty cache, which fills again as calls are made.
+Cached data is never worth migrating. It is a copy of what Home Assistant holds, and the longest built-in lifetime is one hour. Every switch below starts with an empty cache, which fills again as calls are made.
 
 ## Switching Backend
 
@@ -24,7 +24,7 @@ export HASS_MCP_CACHE_BACKEND=redis
 export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/1
 ```
 
-Use a Redis database that holds nothing else.
+Keys are stored under the prefix `hass-mcp:`, so the database can hold other data.
 
 ### To File
 
@@ -47,22 +47,14 @@ Or remove `HASS_MCP_CACHE_BACKEND`: memory is the default.
 
 ### Check the Result
 
-The server log at start names the backend: `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`. A warning that mentions `Falling back to memory backend` means the new backend could not be created; the usual cause is the missing package.
+The server log at start names the backend: `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`. A warning that mentions `Falling back to memory backend` means the new backend could not be created; the usual causes are the missing package and, for Redis, a server that cannot be reached.
 
-The `backend` field of `get_system_data(data_type="cache_statistics")` shows the configured name, even after a fallback. Rely on the log, or check the class from Python:
-
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(type(backend).__name__)   # MemoryCacheBackend, RedisCacheBackend or FileCacheBackend
-```
+The `backend` field of `get_system_data(data_type="cache_statistics")` shows the backend in use: `memory` after a fallback.
 
 ### Clean Up the Old Backend
 
 - **File**: delete the old cache directory.
-- **Redis**: flush the database the cache used (`redis-cli -n 1 FLUSHDB`), if nothing else uses it.
+- **Redis**: delete the keys of the cache in the database it used: `redis-cli -n 1 --scan --pattern 'hass-mcp:*' | xargs redis-cli -n 1 del`. Other keys are left alone.
 - **Memory**: nothing to do.
 
 ## Moving Settings

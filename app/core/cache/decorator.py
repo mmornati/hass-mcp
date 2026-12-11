@@ -142,34 +142,29 @@ def cached(
                     logger.debug(f"Skipping cache for error response in {func.__name__}")
                     return result
 
-                # Determine TTL: explicit > callable > endpoint config > default
-                cache_ttl = None
-                if callable(ttl):
-                    # TTL is a callable function - call it with args, kwargs, result
-                    try:
-                        cache_ttl = ttl(args, kwargs, result)
-                    except Exception as e:
-                        logger.warning(
-                            f"TTL callable error for {func.__name__}: {e}", exc_info=True
-                        )
-                        # Fall back to default TTL if callable fails
-                        cache_ttl = None
-                elif ttl is not None:
-                    # TTL is a fixed value
-                    cache_ttl = ttl
-
+                # Determine TTL: endpoint configuration > the decorator's own > default.
+                # A TTL set for the endpoint in the cache configuration is a choice of
+                # the person running the server, so it wins over the value in the code.
+                config = get_cache_config()
+                cache_ttl = config.get_endpoint_ttl(domain, operation)
                 if cache_ttl is None:
-                    # Try to get TTL from endpoint configuration
-                    config = get_cache_config()
-                    module_path = func.__module__ or "unknown"
-                    # Extract domain from module path (e.g., "app.api.entities" -> "entities")
-                    domain = module_path.split(".")[-1] if "." in module_path else module_path
-                    operation = func.__name__
-                    endpoint_ttl = config.get_endpoint_ttl(domain, operation)
-                    if endpoint_ttl is not None:
-                        cache_ttl = endpoint_ttl
-                    else:
-                        cache_ttl = config.get_default_ttl()
+                    if callable(ttl):
+                        try:
+                            cache_ttl = ttl(args, kwargs, result)
+                        except Exception as e:
+                            logger.warning(
+                                f"TTL callable error for {func.__name__}: {e}", exc_info=True
+                            )
+                    elif ttl is not None:
+                        cache_ttl = ttl
+                if cache_ttl is None:
+                    cache_ttl = config.get_default_ttl()
+
+                # A TTL of zero or less means "do not cache". The backends read 0 as
+                # "never expires", so it must not reach them.
+                if cache_ttl <= 0:
+                    logger.debug(f"TTL is {cache_ttl}, not caching result for {func.__name__}")
+                    return result
 
                 # Store in cache
                 try:
@@ -431,11 +426,11 @@ def _build_cache_key(
     # Add prefix if provided
     if key_prefix:
         # If key_prefix is provided, use it as the prefix
-        cache_key = (
-            f"{key_prefix}:{cache_key.lstrip(key_prefix + ':')}"
-            if cache_key.startswith(key_prefix)
-            else f"{key_prefix}:{cache_key}"
-        )
+        # A key that already starts with the prefix keeps it once. removeprefix, not
+        # lstrip: lstrip removes a set of characters and ate the start of function names.
+        if cache_key.startswith(f"{key_prefix}:"):
+            cache_key = cache_key.removeprefix(f"{key_prefix}:")
+        cache_key = f"{key_prefix}:{cache_key}"
     else:
         # Use module path as prefix
         cache_key = f"api:{module_path}:{cache_key}"

@@ -69,13 +69,13 @@ for name, endpoint in stats["per_endpoint"].items():
 
 There is no target value that fits every use. The hit rate is high when an assistant asks about the same things repeatedly in one session, and low in a short session with varied questions.
 
-The only threshold in the code is in the health block: `health.status` becomes `warning` when the overall hit rate is under 0.5. This is also the case right after start, before any hit.
+The only threshold in the code is in the health block: `health.status` becomes `warning` when the overall hit rate is under 0.5 and at least 20 lookups have been counted.
 
 Things that lower the hit rate:
 
 - **Different arguments.** Every parameter is part of the key. `limit=50` and `limit=100` are two entries.
-- **Short TTL.** Single entity states live 1 minute.
-- **Invalidation.** Any service call with an `entity_id` deletes the cached state of every single entity, not only the one that was targeted.
+- **Short TTL.** Entity states, entity lists and domain summaries live 1 minute.
+- **Invalidation.** Any service call that did not return an error deletes every entity entry (single states, lists and domain summaries), not only those of the entity that was targeted.
 - **Results that are not stored**: errors, and entity states that are `unknown` or `unavailable`.
 
 ## Memory and Disk Usage
@@ -95,7 +95,7 @@ The repository has no size measurements. What the code guarantees:
 
 - No entry limit in Hass-MCP. `HASS_MCP_CACHE_MAX_SIZE` is not used. Limit memory in Redis itself (`maxmemory`).
 - Redis removes expired entries on its own.
-- Invalidation scans the keys of the database with `SCAN`. Keep the cache in its own database so the scan stays short.
+- Keys are stored under the prefix `hass-mcp:`. Invalidation and clearing look for them with `SCAN`, which walks the whole database. In a database that holds a lot of other data the scan takes longer.
 
 ### File Backend
 
@@ -117,7 +117,7 @@ See the [Configuration Guide](configuration.md#backend-selection-guide) for the 
 ## Tips
 
 1. **Ask for the same thing the same way.** Identical arguments reuse an entry.
-2. **Use lean lists.** `search_entities` uses the lean form, which is smaller and cached for 30 minutes. Read a single entity when you need its current state.
+2. **Use lean lists.** `search_entities` uses the lean form, which is smaller.
 3. **Use a domain filter** when you only need one domain. The result, and so the entry, is smaller.
 4. **Raise `HASS_MCP_CACHE_MAX_SIZE`** if `health.size_usage_percent` stays near 100 with the memory backend.
 5. **Keep Redis close.** Each lookup is a round trip; a distant Redis can cost more than it saves on cheap calls.
@@ -126,7 +126,7 @@ See the [Configuration Guide](configuration.md#backend-selection-guide) for the 
 
 ### Low Hit Rate
 
-Look at `per_endpoint` to see which functions miss. Compare with the list in [Hit Rate](#hit-rate). A low rate on `entities:get_entity_state` is expected on an instance where services are called often.
+Look at `per_endpoint` to see which functions miss. Compare with the list in [Hit Rate](#hit-rate). A low rate on `entities:get_entity_state`, `entities:get_entities` and `entities:summarize_domain` is expected when services are called often.
 
 ### High Memory Usage
 

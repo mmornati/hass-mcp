@@ -10,7 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.api.automations import create_automation
-from app.core.cache.decorator import cached
+from app.core.cache.decorator import cached, invalidate_cache
 from app.core.cache.ttl import TTL_VERY_LONG
 from app.core.decorators import handle_api_errors
 from app.core.websocket import ws_command
@@ -106,6 +106,7 @@ async def get_blueprint(blueprint_id: str, domain: str | None = None) -> dict[st
 
 
 @handle_api_errors
+@invalidate_cache(chain="blueprint_import")
 async def import_blueprint(url: str) -> dict[str, Any]:
     """Import a blueprint from a URL (GitHub, the community forum, a gist) and save it.
 

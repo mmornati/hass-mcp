@@ -43,12 +43,9 @@ sequenceDiagram
     M-->>U: off
 ```
 
-This holds for the state of one entity. A cached entity *list* is not cleared by a service
-call: see [What clears the cache](#what-clears-the-cache).
-
 ## What is Cached
 
-Only the functions listed here are cached. The name in the last column is the Python function in `app/api/`.
+Only the functions listed here are cached. The name in the last column is the Python function in `app/api/`. The lifetimes are the built-in ones; the [`endpoints` key](configuration.md#per-endpoint-ttl-endpoints) of the configuration file can change them.
 
 ### Very Long TTL (1 hour)
 
@@ -73,7 +70,6 @@ Only the functions listed here are cached. The name in the last column is the Py
 | Device list and details | `devices.get_devices`, `devices.get_device_details` |
 | Helper list | `helpers.list_helpers` |
 | Tag list | `tags.list_tags` |
-| Entity lists in lean form | `entities.get_entities` with `lean=True` and no `fields` |
 
 ### Medium TTL (5 minutes)
 
@@ -90,14 +86,12 @@ Only the functions listed here are cached. The name in the last column is the Py
 | Data | Function |
 |------|----------|
 | State of one entity | `entities.get_entity_state` |
-| Entity lists with full attributes or chosen fields | `entities.get_entities` with `lean=False` or with `fields` |
+| Entity lists, lean or with full attributes | `entities.get_entities` |
 | Domain summary | `entities.summarize_domain` |
 
-### States inside entity lists
+### Entity states
 
-A lean entity list contains `entity_id`, `state` and the friendly name, and it is cached for 30 minutes. Keyword search with `search_entities` uses lean lists. A state read from such a list can therefore be up to 30 minutes old. The state of one entity, read with `get_entity`, is at most 1 minute old, and it is not cached at all while the entity is `unknown` or `unavailable`.
-
-When the current state matters, read the entity itself.
+A state is cached for 1 minute, whether it is read alone, in an entity list or in a domain summary. The state of one entity is not cached at all while the entity is `unknown` or `unavailable`.
 
 ### Not Cached
 
@@ -119,19 +113,20 @@ A change made through Hass-MCP deletes the related entries:
 
 | Action | Entries deleted |
 |--------|-----------------|
-| `entity_action`, or a service call whose data contains `entity_id` | The cached state of every single entity |
+| `entity_action`, or any service call that did not return an error | Every entity entry (single states, entity lists, domain summaries) and the entities of each area |
 | Create, update or delete an automation | All automation entries |
 | Create, save or delete a scene | All scene entries |
 | Save or delete a script | All script entries |
-| Create, update or delete an area, floor, label, zone, helper or dashboard | All entries of that kind |
+| Create, update or delete an area | All area entries and all device entries |
+| Create, update or delete a floor, label, zone, helper or dashboard | All entries of that kind |
 | Create or delete a tag | The tag list |
-| Update or remove an entity or a device in the registry | The entity registry and device registry lists |
-| Reload, enable, disable or delete an integration | All integration entries |
+| Import a blueprint | All blueprint entries |
+| Update or remove an entity or a device in the registry | The entity registry and device registry lists, all device entries and all area entries |
+| Reload, enable, disable or delete an integration | All integration, device, registry, area and entity entries |
 
-Three limits:
+Two limits:
 
-- A service call does not clear entity lists or domain summaries. They keep their entry until its TTL ends.
-- Device, blueprint and system entries are never cleared. They end with their TTL.
+- System entries (version, core configuration, loaded components) are never cleared. They end with their TTL.
 - A change made outside Hass-MCP (in the Home Assistant UI, by an automation, by another tool) clears nothing. The old answer stays until its TTL ends.
 
 In [read-only mode](../read-only.md) the write tools are not available, so entries only end with their TTL.
@@ -237,8 +232,10 @@ The numbers below are an example of the format, not a measurement.
 - **`time_saved_ms`**: the difference between those two averages. It is a per-call figure, not a total.
 - **`per_endpoint`**: the same counters for each cached function, named `module:function`.
 - **`top_endpoints`**: the ten functions with the most hits, the most time saved and the highest hit rate.
+- **`backend`**: the backend in use. After a fallback it says `memory`, not the configured name.
 - **`size`**: number of entries for the memory backend. The Redis and file backends report `-1`.
-- **`health.status`**: `healthy` or `warning`. A warning is raised when the memory cache is at 90 % of `HASS_MCP_CACHE_MAX_SIZE` or more, or when the hit rate is under 0.5. The hit rate is 0 until the first hit, so a warning just after start is normal.
+- **`health.status`**: `healthy`, `warning` or `critical`. With the memory backend it is `warning` at 90 % of `HASS_MCP_CACHE_MAX_SIZE` or more and `critical` at 95 % or more. A hit rate under 0.5 also gives `warning`, once at least 20 lookups have been counted.
+- **`health.size_limit`**, **`health.current_size`**, **`health.size_usage_percent`**: numbers for the memory backend, `null` for the Redis and file backends.
 
 Counters live in the server process and restart from zero with it.
 
@@ -266,7 +263,7 @@ manager = await get_cache_manager()
 await manager.clear()
 ```
 
-With the Redis backend this runs `FLUSHDB` on the configured database.
+With the Redis backend this deletes the keys that start with `hass-mcp:` and nothing else.
 
 ### Invalidate Some Entries
 
@@ -292,7 +289,11 @@ print(len(keys), keys[:5])
 
 - **Memory backend**: restart the server.
 - **File backend**: stop the server and delete the content of the cache directory.
-- **Redis backend**: run `FLUSHDB` on the cache database.
+- **Redis backend**: delete the keys of the cache. `FLUSHDB` is not needed:
+
+    ```bash
+    redis-cli --scan --pattern 'hass-mcp:*' | xargs redis-cli del
+    ```
 
 ## Troubleshooting Common Issues
 
@@ -300,7 +301,7 @@ Short answers are below. The [Troubleshooting Guide](troubleshooting.md) has the
 
 ### An answer is out of date
 
-Check which TTL applies in [What is Cached](#what-is-cached). If the change was made outside Hass-MCP, the entry stays until the TTL ends. For a current entity state, read the entity with `get_entity` instead of relying on a list.
+Check which TTL applies in [What is Cached](#what-is-cached). If the change was made outside Hass-MCP, the entry stays until the TTL ends.
 
 ### The statistics show no hits
 

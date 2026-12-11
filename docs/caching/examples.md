@@ -29,7 +29,7 @@ export HASS_MCP_CACHE_BACKEND=redis
 export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/1
 ```
 
-Use a database number that holds nothing else: clearing the cache empties it.
+Keys are stored under the prefix `hass-mcp:`, and clearing the cache deletes only those keys.
 
 ### File Backend
 
@@ -78,6 +78,21 @@ cache_dir: /var/cache/hass-mcp
 ```bash
 export HASS_MCP_CACHE_CONFIG_FILE=/etc/hass-mcp/cache.json
 ```
+
+### Change a Built-in TTL
+
+The `endpoints` key wins over the TTL written in the code. The values are examples:
+
+```json
+{
+  "endpoints": {
+    "automations": 600,
+    "entities.get_entity_state": { "ttl": 5 }
+  }
+}
+```
+
+The first line gives every cached function of `app/api/automations.py` 10 minutes; the second gives single entity states 5 seconds. A TTL of 0 turns caching off for that endpoint.
 
 ### Redis from a File
 
@@ -199,12 +214,14 @@ print(f"{len(keys)} entries")
 
 ### See Which Backend Is in Use
 
+The `backend` field of the statistics is the backend in use: `memory` after a fallback. From Python:
+
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(type(backend).__name__ if backend else "cache disabled")
+await manager._get_backend()   # creates the backend if no call has done it yet
+print(manager.backend_name())  # memory, redis or file
 ```
 
 ## Development Examples

@@ -38,9 +38,11 @@ from app.core.cache.ttl import TTL_VERY_LONG, TTL_LONG, TTL_MEDIUM, TTL_SHORT
 | `TTL_VERY_LONG` | 3600 | Areas, floors, labels, zones, blueprints, core configuration |
 | `TTL_LONG` | 1800 | Automations, scripts, scenes, devices, helpers, tags |
 | `TTL_MEDIUM` | 300 | Integrations, registries, dashboard list |
-| `TTL_SHORT` | 60 | Entity states, domain summaries |
+| `TTL_SHORT` | 60 | Entity states, entity lists, domain summaries |
 
-`TTL_DISABLED` (0) also exists. Do not pass it to `@cached`: the backends treat a TTL of 0 as "no expiry". To leave a function uncached, do not decorate it.
+`TTL_DISABLED` (0) also exists. With a TTL of 0 or less, `@cached` returns the result and stores nothing. `@cached(ttl=TTL_DISABLED, ...)` therefore gives a function that is not cached unless the configuration sets a TTL for it. To leave a function uncached for good, do not decorate it.
+
+This rule belongs to the decorator. `manager.set(key, value, ttl=0)` and the backends read a TTL of 0 or `None` as "no expiry".
 
 ### Custom TTL
 
@@ -52,27 +54,34 @@ async def get_custom_data() -> dict[str, Any]:
     ...
 ```
 
-Without `ttl`, the decorator looks for an [endpoint TTL in the configuration](configuration.md#per-endpoint-ttl-endpoints), then uses `HASS_MCP_CACHE_DEFAULT_TTL`.
+The TTL of a result is chosen in this order:
+
+1. the [endpoint TTL in the configuration](configuration.md#per-endpoint-ttl-endpoints), for `module.function` and then for the module;
+2. the `ttl` of the decorator;
+3. `HASS_MCP_CACHE_DEFAULT_TTL`.
+
+The `ttl` in the code is therefore a default that the person running the server can replace. The endpoint name comes from the module and the function, not from `key_prefix`: `get_entity_state` in `app/api/entities.py` is `entities.get_entity_state`.
 
 ### Dynamic TTL
 
-`ttl` can be a function. It receives `(args, kwargs, result)` after the call and returns seconds. This is how `app/api/entities.py` gives lean entity lists a longer life:
+`ttl` can be a function. It receives `(args, kwargs, result)` after the call and returns seconds. No built-in function uses one. The code below is an example, not code from the repository:
 
 ```python
-def get_entities_ttl(args: tuple[Any, ...], kwargs: dict[str, Any], result: Any) -> int:
-    lean = kwargs.get("lean", True)
-    fields = kwargs.get("fields")
-    if fields or not lean:
-        return TTL_SHORT
-    return TTL_LONG
+def items_ttl(args: tuple[Any, ...], kwargs: dict[str, Any], result: Any) -> int:
+    # A search result lives for a shorter time than the full list
+    return TTL_SHORT if kwargs.get("search_query") else TTL_LONG
 
 
-@cached(ttl=get_entities_ttl, key_prefix="entities", condition=should_cache_entities)
-async def get_entities(domain=None, search_query=None, limit=100, fields=None, lean=True):
+@cached(ttl=items_ttl, key_prefix="my_domain")
+async def get_items(search_query: str | None = None) -> list[dict[str, Any]]:
     ...
 ```
 
 The function sees the arguments as the caller passed them. An argument passed by position is in `args`, not in `kwargs`.
+
+- A return value of 0 or less means the result is not stored.
+- If the function raises, a warning is logged and `HASS_MCP_CACHE_DEFAULT_TTL` is used.
+- If the configuration sets a TTL for the endpoint, that TTL is used and the function is not called.
 
 ### Key Prefix
 
@@ -90,7 +99,7 @@ async def get_automation_config(automation_id: str): ...
 
 Without `key_prefix` the key starts with `api:{module path}:`.
 
-Do not build key strings by hand to look entries up. When the module part is removed, leading letters of the function name that also occur in the prefix are removed with it (`helpers.list_helpers` is stored under `helpers:ist_helpers:...`). Match keys with a prefix pattern, or list them with `manager.keys("my_domain:*")`.
+Do not build key strings by hand to look entries up: the key holds every parameter, defaults included. Match keys with a prefix pattern, or list them with `manager.keys("my_domain:*")`.
 
 ### Parameter Filtering
 
@@ -153,7 +162,7 @@ If the function raises, nothing is invalidated. If it returns an error dict, the
 
 ### Patterns
 
-Use the key prefix followed by `*`. This is the only form used in `app/api/`:
+Use the key prefix followed by `*`. The patterns used in `app/api/` and `app/tools/`:
 
 | Pattern | Used by |
 |---------|---------|
@@ -161,7 +170,10 @@ Use the key prefix followed by `*`. This is the only form used in `app/api/`:
 | `areas:*`, `floors:*`, `labels:*`, `zones:*`, `tags:*`, `helpers:*`, `dashboards:*` | the write functions of each module |
 | `registry:*` | entity and device registry updates and removals |
 | `integrations:*` | reload, enable or disable, delete |
-| `entities:state:*` | `call_service` and the `entity_action` tool |
+| `entities:*` and `areas:get_area_entities:*` (chain `entity_action`) | `call_service` and the `entity_action` tool |
+| `blueprints:*` (chain `blueprint_import`) | `import_blueprint` |
+
+`call_service` invalidates after any call that did not return an error, whatever its data: a service can change states without naming an entity.
 
 The memory and file backends support one `*`, at the end (`prefix*`), at the start (`*suffix`) or at both ends (`*middle*`). Redis uses its own glob matching.
 
@@ -189,11 +201,28 @@ The existing modules do not do this. They clear the whole prefix, which is simpl
 
 ### Invalidation Chains and Hierarchy
 
-`@invalidate_cache(chain="entity_update")` reads a named list of patterns from `InvalidationStrategy.INVALIDATION_CHAINS` in `app/core/cache/invalidation.py`. The names are `entity_update`, `entity_action`, `automation_update`, `automation_create`, `automation_delete`, `area_update`, `scene_create`, `scene_update` and `device_update`.
+`@invalidate_cache(chain="entity_action")` reads a named list of patterns from `InvalidationStrategy.INVALIDATION_CHAINS` in `app/core/cache/invalidation.py`:
 
-The patterns in these chains, and the child patterns in `InvalidationStrategy.HIERARCHY`, describe keys such as `entities:list:*` or `automations:config:id=...`. `@cached` does not produce keys in that form, so a chain deletes nothing today. No function in `app/` uses one. Use prefix patterns.
+| Chain | Patterns |
+|-------|----------|
+| `entity_update`, `entity_action` | `entities:*`, `areas:get_area_entities:*` |
+| `automation_create`, `automation_update`, `automation_delete` | `automations:*` |
+| `area_update` | `areas:*` |
+| `scene_create`, `scene_update` | `scenes:*` |
+| `device_update` | `devices:*`, `registry:*` |
+| `blueprint_import` | `blueprints:*` |
 
-`hierarchical=True` (the default) only adds those child patterns to the one you gave. It does no harm and can be left as is.
+Use a chain when a write changes data that is cached under more than one prefix. `call_service`, the `entity_action` tool and `import_blueprint` do. An unknown chain name logs a warning and clears nothing.
+
+`InvalidationStrategy.HIERARCHY` lists the prefixes that are built from the same data and must be cleared together. With `hierarchical=True` (the default), the pattern on the left also clears those on the right:
+
+| Pattern | Also cleared |
+|---------|--------------|
+| `registry:*` | `devices:*`, `areas:*` |
+| `areas:*` | `devices:*` |
+| `integrations:*` | `devices:*`, `registry:*`, `entities:*`, and through `registry:*` also `areas:*` |
+
+Only these exact patterns are widened. A narrower pattern, such as `entities:state:*`, is not. If a new read function under one prefix is built from data cached under another, add the relation to this table.
 
 ### Conditional Invalidation
 
@@ -278,7 +307,8 @@ The hit and miss counters of `manager.get_statistics()` belong to the shared man
 1. Check `HASS_MCP_CACHE_ENABLED`.
 2. Check that the arguments are identical between calls. Every parameter is part of the key.
 3. Check that the result is not `None`, not an error, and accepted by the `condition`.
-4. List the keys with `await manager.keys("my_domain:*")`.
+4. Check that the TTL is above 0, including an `endpoints` entry in the configuration for the module or the function.
+5. List the keys with `await manager.keys("my_domain:*")`.
 
 ### Entries are not invalidated
 

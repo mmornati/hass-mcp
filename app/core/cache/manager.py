@@ -72,8 +72,13 @@ class CacheManager:
                         )
                         self._backend = MemoryCacheBackend(max_size=max_size)
                     else:
-                        self._backend = RedisCacheBackend(url=redis_url)
-                        logger.info(f"Initialized Redis cache backend (url={redis_url})")
+                        redis_backend = RedisCacheBackend(url=redis_url)
+                        # Fails here, and falls back to memory below, when the server
+                        # cannot be reached. Otherwise every read would wait for a
+                        # connection error before going to Home Assistant.
+                        await redis_backend.connect()
+                        self._backend = redis_backend
+                        logger.info("Initialized Redis cache backend")
                 except ImportError as e:
                     logger.warning(
                         f"Redis package not installed: {e}. "
@@ -83,8 +88,8 @@ class CacheManager:
                     self._backend = MemoryCacheBackend(max_size=max_size)
                 except Exception as e:
                     logger.warning(
-                        f"Failed to initialize Redis backend: {e}. Falling back to memory backend.",
-                        exc_info=True,
+                        f"Redis cache backend unavailable ({type(e).__name__}). "
+                        "Falling back to memory backend."
                     )
                     self._backend = MemoryCacheBackend(max_size=max_size)
             elif backend_type == "file":
@@ -379,6 +384,17 @@ class CacheManager:
             logger.warning(f"Cache keys error for pattern '{pattern}': {e}", exc_info=True)
             return []
 
+    def backend_name(self) -> str:
+        """The backend in use, which is not the configured one after a fallback."""
+        names = {
+            "MemoryCacheBackend": "memory",
+            "RedisCacheBackend": "redis",
+            "FileCacheBackend": "file",
+        }
+        if self._backend is None:
+            return self._config.get_backend()
+        return names.get(type(self._backend).__name__, self._config.get_backend())
+
     def get_statistics(self) -> dict[str, Any]:
         """
         Get cache statistics.
@@ -391,7 +407,7 @@ class CacheManager:
 
         stats = {
             "enabled": self._enabled,
-            "backend": self._config.get_backend(),
+            "backend": self.backend_name(),
             "hits": self._hits,
             "misses": self._misses,
             "total_requests": total_requests,
