@@ -10,27 +10,63 @@ on:
       - 'mkdocs.yml'
       - 'README.md'
       - '.github/workflows/docs-*.yml'
+  # Once a week everything is built again, whatever Ichnos remembers: it cannot see that
+  # the base image or a dependency without a pinned version has a new release.
+  schedule:
+    - cron: '41 3 * * 1'
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two merges in a row: the build of the first is superseded by the second.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   DOCKER_IMAGE: mmornati/hass-mcp
   PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
+  # Each image build is watched by Ichnos (https://github.com/mmornati/ichnos): the files
+  # it read are remembered with the passing result. This job compares them with the files
+  # at hand and says which builds have nothing to do, so a merge that only touches tests,
+  # workflows or documentation builds no image. Any failure here builds everything.
+  plan:
+    name: Which images have to be built
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.ichnos.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: ichnos
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: mmornati/ichnos@v0
+        with:
+          plan-watched: docker-base docker-vectordb
+          signing-key: ${{ secrets.ICHNOS_SIGNING_KEY }}
+
   test:
     uses: ./.github/workflows/test.yml
 
   docker:
-    needs: test
+    name: Build ${{ matrix.name }}
+    needs: [plan, test]
     runs-on: ubuntu-latest
     strategy:
       # Parallelize builds for both images
       matrix:
         include:
-          - dockerfile: Dockerfile
+          - id: docker-base
+            dockerfile: Dockerfile
             tag_suffix: ""
             name: "base image (without VectorDB)"
-          - dockerfile: Dockerfile.vectordb
+          - id: docker-vectordb
+            dockerfile: Dockerfile.vectordb
             tag_suffix: "-vectordb"
             name: "VectorDB image"
       fail-fast: false  # Continue building other images if one fails
@@ -40,8 +76,36 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      # A job-level `if` cannot read the matrix, so the decision is a step and the
+      # steps after it test its answer.
+      - name: Has this image something to build
+        id: todo
+        env:
+          SKIP: ${{ needs.plan.outputs.skip }}
+          ID: ${{ matrix.id }}
+        run: |
+          answer=false
+          if [ -n "$SKIP" ]; then
+            answer=$(printf '%s' "$SKIP" | jq -r --arg id "$ID" '.[$id] // false' || echo false)
+          fi
+          if [ "$answer" = "true" ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "### $ID: not built, nothing it read has changed" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Watch what the build reads
+        if: steps.todo.outputs.build == 'true'
+        continue-on-error: true
+        uses: mmornati/ichnos@v0
+        with:
+          watch-start: ${{ matrix.id }}
 
       - name: Docker meta
+        if: steps.todo.outputs.build == 'true'
         id: meta
         uses: docker/metadata-action@v5
         with:
@@ -61,18 +125,22 @@ jobs:
             type=semver,pattern={{major}},enable=${{ !startsWith(github.ref, 'refs/tags/v0.') }}
 
       - name: Login to Docker Hub
+        if: steps.todo.outputs.build == 'true'
         uses: docker/login-action@v3
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Set up QEMU
+        if: steps.todo.outputs.build == 'true'
         uses: docker/setup-qemu-action@v3
 
       - name: Set up Docker Buildx
+        if: steps.todo.outputs.build == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Prepare tags with suffix
+        if: steps.todo.outputs.build == 'true'
         id: tags
         run: |
           if [ -z "${{ matrix.tag_suffix }}" ]; then
@@ -87,6 +155,7 @@ jobs:
           fi
 
       - name: Build and push ${{ matrix.name }}
+        if: steps.todo.outputs.build == 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -97,3 +166,28 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.dockerfile }}
           cache-to: type=gha,mode=max,scope=${{ matrix.dockerfile }}
+
+      - name: Remember what the build read
+        if: steps.todo.outputs.build == 'true'
+        continue-on-error: true
+        uses: mmornati/ichnos@v0
+        with:
+          watch-stop: ${{ matrix.id }}
+          publish: artifact
+
+  # The only job that can write: it runs none of the project's code, signs what the
+  # builds remembered and publishes it to refs/ichnos/memo.
+  memory:
+    name: Publish what the builds remembered
+    if: ${{ always() && needs.docker.result == 'success' }}
+    needs: docker
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mmornati/ichnos@v0
+        continue-on-error: true
+        with:
+          collect: true
+          signing-key: ${{ secrets.ICHNOS_SIGNING_KEY }}
