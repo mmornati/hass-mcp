@@ -239,24 +239,24 @@ class TestKeyedText:
         monkeypatch.setenv("HASS_MCP_REDACT", "false")
         assert redact_keyed_text("{'password': 'x'}") == "{'password': 'x'}"
 
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "'password': '" + "\\" * 5000 + "x",
-            "'password': \"" + "\\" * 5001,
-            "'password': '" + "a" * 200_000,
-            "password" * 30_000,
-            "'" * 100_000,
-            "'k': 'v', " * 20_000,
-            "a" * 200_000 + ":",
-        ],
-    )
-    def test_hostile_text_is_handled_quickly(self, text):
+    HOSTILE = {
+        "unterminated_backslashes": "'password': '" + "\\" * 5000 + "x",
+        "unterminated_backslashes_double_quote": "'password': \"" + "\\" * 5001,
+        "unterminated_long_value": "'password': '" + "a" * 200_000,
+        "repeated_key_name": "password" * 30_000,
+        "only_quotes": "'" * 100_000,
+        "many_pairs": "'k': 'v', " * 20_000,
+        "long_bare_key": "a" * 200_000 + ":",
+    }
+
+    # Short names: the texts themselves would be printed as test IDs.
+    @pytest.mark.parametrize("name", sorted(HOSTILE))
+    def test_hostile_text_is_handled_quickly(self, name):
         """An unterminated value full of backslashes used to take exponential time."""
         import time
 
         from app.core.redact import redact_keyed_text
 
         start = time.monotonic()
-        redact_keyed_text(text)
+        redact_keyed_text(self.HOSTILE[name])
         assert time.monotonic() - start < 2.0
