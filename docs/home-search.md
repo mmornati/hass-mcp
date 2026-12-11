@@ -112,7 +112,7 @@ sent to a third party unless you choose the OpenAI or Cohere embedding provider.
 
 - **Built automatically.** The first `hybrid` or `semantic` search starts the build in
   the background and answers from words in the meantime. A home of 3,000 indexed
-  entities takes a few minutes the first time on a laptop CPU.
+  entities took about 15 seconds on a laptop, once the model is downloaded.
 - **Kept in step.** Only entities whose description changed (renamed, moved to another
   area, relabelled) are embedded again; removed entities are deleted. A restart with
   nothing changed embeds nothing.
@@ -120,7 +120,7 @@ sent to a third party unless you choose the OpenAI or Cohere embedding provider.
   The text describes the entity (name, kind, area, floor, device, labels), never its
   state.
 - **Where.** `~/.cache/hass-mcp/vectordb` (`HASS_MCP_VECTOR_DB_PATH`), readable by its
-  owner only.
+  owner only. In Docker, point it to a mounted volume to keep the index across restarts.
 - **Changing the embedding model** rebuilds the index: vectors from two models cannot be
   compared.
 
