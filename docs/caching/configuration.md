@@ -198,7 +198,7 @@ config.reload()
 - **Unknown backend**: memory backend, with a warning.
 - **`redis` package missing, or `aiofiles` missing**: memory backend, with a warning.
 - **Cache directory cannot be created**: memory backend, with a warning.
-- **Redis server unreachable at first use**: memory backend, with a warning. If the Redis server goes away later, lookups fail with a warning and every call goes to Home Assistant.
+- **Redis server unreachable at first use**: memory backend, with a warning. If the Redis server stops answering later, the server waits at most 2 seconds for it, logs `Redis does not answer`, and skips the cache for 30 seconds: calls go straight to Home Assistant. It then tries Redis again, and caching resumes by itself when the server is back.
 - **`HASS_MCP_CACHE_DEFAULT_TTL` or `HASS_MCP_CACHE_MAX_SIZE` not an integer**: the default (`300` or `1000`) is used.
 - **Configuration file missing or unreadable**: a warning, then environment variables and defaults are used.
 

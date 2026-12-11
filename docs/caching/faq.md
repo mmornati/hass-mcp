@@ -178,7 +178,7 @@ See the [Troubleshooting Guide](troubleshooting.md).
 
 #### Q: The Redis connection fails. What happens?
 
-**A:** If the `redis` package is missing, the server uses the memory backend. If the Redis server cannot be reached when the cache is first used, the server logs one warning and also uses the memory backend; the statistics then show `backend: memory`. If Redis goes away later, the Redis backend stays selected, each lookup logs a warning, and every call goes to Home Assistant. Check the URL and `redis-cli ping`, then restart the server.
+**A:** If the `redis` package is missing, the server uses the memory backend. If the Redis server cannot be reached when the cache is first used, the server logs one warning and also uses the memory backend; the statistics then show `backend: memory`. If Redis stops answering later, the server waits at most 2 seconds for it, logs `Redis does not answer`, and skips the cache for 30 seconds: calls go straight to Home Assistant. It then tries Redis again, and caching resumes by itself when the server is back. Check the URL and `redis-cli ping`; a restart is only needed after a fallback to memory.
 
 ## Development Questions
 

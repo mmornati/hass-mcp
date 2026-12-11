@@ -22,7 +22,7 @@ The Python snippets on this page run inside the server process (a test or a debu
 
 4. **Is the result stored at all?** Errors are not stored. Entity states `unknown` and `unavailable` are not stored. Data outside the [cached list](user-guide.md#what-is-cached) is never stored. A function whose TTL is 0 or less, for example from an `endpoints` entry in the configuration file, is not stored either.
 
-5. **Redis unreachable?** If the Redis server does not answer when the cache is first used, the server falls back to memory and the statistics show `backend: memory`. If it stops answering later, every lookup logs `Redis get error` and counts as a miss.
+5. **Redis unreachable?** If the Redis server does not answer when the cache is first used, the server falls back to memory and the statistics show `backend: memory`. If it stops answering later, the server waits at most 2 seconds for it, logs `Redis does not answer`, and skips the cache for 30 seconds: calls go straight to Home Assistant. It then tries Redis again, and caching resumes by itself when the server is back.
 
 From Python:
 
@@ -112,7 +112,7 @@ The memory backend limits the number of entries, not their size. Large entries a
 - `Redis package not installed`: install it with `uv sync --extra redis` or `uv pip install redis`. The published Docker images do not contain it.
 - `Redis cache backend unavailable (...). Falling back to memory backend.`: the Redis server could not be reached when the cache was first used. Fix the connection and restart the server; it does not try Redis again by itself.
 
-**Lookups fail.** The log shows `Redis get error`. The Redis server was reached at first and went away later; the backend does not fall back to memory in this case.
+**The cache is skipped.** The log shows `Redis does not answer (...): cache skipped for 30 s`. The Redis server was reached at first and stopped answering later. The backend does not fall back to memory in this case: it tries Redis again every 30 seconds, and no restart is needed once the server is back.
 
 For both connection problems, check:
 

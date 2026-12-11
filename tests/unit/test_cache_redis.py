@@ -300,8 +300,29 @@ class TestRedisCacheBackend:
         # The code will catch this as a generic Exception (not redis.ConnectionError)
         value = await redis_backend.get("test_key")
         assert value is None
-        # Check that warning was logged
-        assert "Redis get error" in caplog.text or "Redis connection error" in caplog.text
+        assert "Redis does not answer" in caplog.text
+
+        # The server is then left alone for a while: no new attempt, no new log line.
+        caplog.clear()
+        redis_backend._client.get.reset_mock()
+        assert await redis_backend.get("test_key") is None
+        await redis_backend.set("test_key", "v")
+        redis_backend._client.get.assert_not_called()
+        assert caplog.text == ""
+
+        # After the pause, the server is tried again.
+        redis_backend._paused_until = 0.0
+        redis_backend._client.get = AsyncMock(return_value=b'"back"')
+        assert await redis_backend.get("test_key") == "back"
+
+    @pytest.mark.asyncio
+    async def test_other_errors_do_not_pause(self, redis_backend, caplog):
+        """An error that is not about reaching the server does not skip the cache."""
+        redis_backend._client.get = AsyncMock(side_effect=ValueError("bad data"))
+
+        assert await redis_backend.get("test_key") is None
+        assert "Redis get error" in caplog.text
+        assert redis_backend._paused_until == 0.0
 
     @pytest.mark.asyncio
     async def test_size_async(self, redis_backend):

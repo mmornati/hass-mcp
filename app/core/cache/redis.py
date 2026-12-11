@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import pickle  # nosec B403 - Used for serializing complex types in trusted cache
+import time
 from typing import Any
 
 try:
@@ -42,6 +43,15 @@ logger = logging.getLogger(__name__)
 # Every key written by this backend starts with this, so that a Redis database shared
 # with other applications is never read, listed or cleared beyond our own entries.
 KEY_NAMESPACE = "hass-mcp:"
+
+# A cache must answer fast or not at all: how long to wait for the server, and how long
+# to leave it alone after it failed to answer.
+SOCKET_TIMEOUT = 2.0
+RETRY_AFTER = 30.0
+
+
+class RedisPausedError(Exception):
+    """The server did not answer recently; the cache is skipped for a while."""
 
 
 class RedisCacheBackend(CacheBackend):
@@ -83,6 +93,7 @@ class RedisCacheBackend(CacheBackend):
         self.decode_responses = decode_responses
         self._client: Any | None = None  # Type: redis.Redis[bytes] | None
         self._connection_pool: Any | None = None  # Type: redis.ConnectionPool | None
+        self._paused_until = 0.0
 
     async def _get_client(self) -> Any:  # Type: redis.Redis[bytes]
         """
@@ -94,6 +105,8 @@ class RedisCacheBackend(CacheBackend):
         Raises:
             redis.ConnectionError: If connection to Redis fails
         """
+        if time.monotonic() < self._paused_until:
+            raise RedisPausedError("Redis did not answer recently")
         if self._client is None:
             try:
                 # Create connection pool for better performance
@@ -101,7 +114,9 @@ class RedisCacheBackend(CacheBackend):
                     self.url,
                     decode_responses=self.decode_responses,
                     max_connections=10,
-                    retry_on_timeout=True,
+                    socket_connect_timeout=SOCKET_TIMEOUT,
+                    socket_timeout=SOCKET_TIMEOUT,
+                    retry_on_timeout=False,
                     health_check_interval=30,
                 )
                 self._client = self._redis.Redis(
@@ -119,6 +134,28 @@ class RedisCacheBackend(CacheBackend):
                 raise
 
         return self._client
+
+    def _failed(self, what: str, error: Exception) -> None:
+        """Report a failed operation.
+
+        When the server does not answer (refused, timed out, connection lost), the
+        cache is skipped for RETRY_AFTER seconds: every call then goes straight to Home
+        Assistant instead of waiting for the server again, and one line is logged.
+        """
+        if isinstance(error, RedisPausedError):
+            return
+        kind = type(error).__name__
+        unreachable = isinstance(error, (OSError, TimeoutError)) or any(
+            word in kind for word in ("Connection", "Timeout")
+        )
+        if unreachable:
+            self._paused_until = time.monotonic() + RETRY_AFTER
+            logger.warning(
+                f"Redis does not answer ({kind}, {what}): cache skipped for "
+                f"{int(RETRY_AFTER)} s, calls go to Home Assistant"
+            )
+        else:
+            logger.warning(f"Redis {what}: {error}", exc_info=True)
 
     async def connect(self) -> None:
         """Open the connection now, and raise if the server cannot be reached."""
@@ -205,10 +242,10 @@ class RedisCacheBackend(CacheBackend):
 
             return self._deserialize(data)
         except (RedisConnectionError, RedisTimeoutError, RedisError, ValueError) as e:
-            logger.warning(f"Redis get error for key '{key}': {e}", exc_info=True)
+            self._failed(f"get error for key '{key}'", e)
             return None
         except Exception as e:
-            logger.warning(f"Redis get error for key '{key}': {e}", exc_info=True)
+            self._failed(f"get error for key '{key}'", e)
             return None
 
     async def set(self, key: str, value: Any, ttl: int | None = None) -> None:
@@ -231,9 +268,9 @@ class RedisCacheBackend(CacheBackend):
                 # Set without expiration
                 await client.set(self._key(key), data)
         except (RedisConnectionError, RedisTimeoutError, RedisError, ValueError) as e:
-            logger.warning(f"Redis set error for key '{key}': {e}", exc_info=True)
+            self._failed(f"set error for key '{key}'", e)
         except Exception as e:
-            logger.warning(f"Redis set error for key '{key}': {e}", exc_info=True)
+            self._failed(f"set error for key '{key}'", e)
 
     async def delete(self, key: str) -> None:
         """
@@ -246,9 +283,9 @@ class RedisCacheBackend(CacheBackend):
             client = await self._get_client()
             await client.delete(self._key(key))
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
-            logger.warning(f"Redis delete error for key '{key}': {e}", exc_info=True)
+            self._failed(f"delete error for key '{key}'", e)
         except Exception as e:
-            logger.warning(f"Redis delete error for key '{key}': {e}", exc_info=True)
+            self._failed(f"delete error for key '{key}'", e)
 
     async def clear(self) -> None:
         """Clear all entries from the cache."""
@@ -266,9 +303,9 @@ class RedisCacheBackend(CacheBackend):
                 await client.delete(*batch)
             logger.info("Redis cache cleared")
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
-            logger.warning(f"Redis clear error: {e}", exc_info=True)
+            self._failed("clear error", e)
         except Exception as e:
-            logger.warning(f"Redis clear error: {e}", exc_info=True)
+            self._failed("clear error", e)
 
     async def exists(self, key: str) -> bool:
         """
@@ -285,10 +322,10 @@ class RedisCacheBackend(CacheBackend):
             result = await client.exists(self._key(key))
             return bool(result)
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
-            logger.warning(f"Redis exists error for key '{key}': {e}", exc_info=True)
+            self._failed(f"exists error for key '{key}'", e)
             return False
         except Exception as e:
-            logger.warning(f"Redis exists error for key '{key}': {e}", exc_info=True)
+            self._failed(f"exists error for key '{key}'", e)
             return False
 
     async def keys(self, pattern: str | None = None) -> list[str]:
@@ -314,10 +351,10 @@ class RedisCacheBackend(CacheBackend):
                 keys.append(name.removeprefix(KEY_NAMESPACE))
             return keys
         except (RedisConnectionError, RedisTimeoutError, RedisError) as e:
-            logger.warning(f"Redis keys error for pattern '{pattern}': {e}", exc_info=True)
+            self._failed(f"keys error for pattern '{pattern}'", e)
             return []
         except Exception as e:
-            logger.warning(f"Redis keys error for pattern '{pattern}': {e}", exc_info=True)
+            self._failed(f"keys error for pattern '{pattern}'", e)
             return []
 
     def size(self) -> int:
@@ -350,7 +387,7 @@ class RedisCacheBackend(CacheBackend):
                 count += 1
             return count
         except Exception as e:
-            logger.warning(f"Redis size error: {e}", exc_info=True)
+            self._failed("size error", e)
             return -1
 
     async def cleanup_expired(self) -> int:
@@ -370,7 +407,7 @@ class RedisCacheBackend(CacheBackend):
             await client.ping()
             return 0
         except Exception as e:
-            logger.warning(f"Redis cleanup check error: {e}", exc_info=True)
+            self._failed("cleanup check error", e)
             return 0
 
     async def close(self) -> None:
