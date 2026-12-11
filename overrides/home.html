@@ -17,7 +17,7 @@
         <p class="hm-eyebrow">MCP server for Home Assistant · open source</p>
         <h1 id="hm-title">Ask your home <em>why</em>,<br>not only <em>what</em>.</h1>
         <p class="hm-lead">
-          Hass-MCP connects Claude, Cursor and any MCP client to Home Assistant. Fifty tools to
+          Hass-MCP connects Claude, Cursor and any MCP client to Home Assistant. Fifty-two tools to
           question, control, debug and configure your home, and a read-only mode that cannot
           change anything.
         </p>
@@ -111,10 +111,82 @@
         <li class="hm-rv"><span>2</span><div><h3>The transport refuses</h3>
           <p>Every HTTP request and WebSocket command is checked against an allowlist of known reads
             before it leaves the server. A tool classified wrongly still cannot write.</p></div></li>
-        <li class="hm-rv"><span>3</span><div><h3>Keys stay in the house</h3>
-          <p>Zigbee network keys and Thread datasets are never returned. Passwords and tokens in add-on
-            options are redacted. Blueprints are imported only from known <code>https</code> sources.</p></div></li>
       </ol>
+    </div>
+  </section>
+
+  <!-- Secrets -->
+  <section class="hm-sec hm-sec--dark hm-sec--joined" aria-labelledby="hm-secrets">
+    <div class="hm-wrap">
+      <p class="hm-eyebrow">In every mode</p>
+      <h2 id="hm-secrets">What the model reads, it can be talked into repeating. So it never reads your credentials.</h2>
+      <p class="hm-lead">
+        An entity name, a calendar event or a log line can carry instructions for the model. Hass-MCP
+        limits what can be requested and removes credentials from what is returned, by default.
+      </p>
+      <div class="hm-redact hm-rv" aria-label="Illustration: a tool result before and after redaction">
+        <pre class="hm-pre"><code><span class="hm-dim">// what Home Assistant returns</span>
+{
+  "entity_id": "camera.front_door",
+  "access_token": <del>"9f2c41d87ab0e6…"</del>,
+  "entity_picture": "/api/camera_proxy/camera.front_door<del>?token=9f2c41d8…</del>"
+}</code></pre>
+        <pre class="hm-pre"><code><span class="hm-dim">// what the model receives</span>
+{
+  "entity_id": "camera.front_door",
+  "access_token": <ins>"&lt;redacted&gt;"</ins>,
+  "entity_picture": "/api/camera_proxy/camera.front_door<ins>?token=&lt;redacted&gt;</ins>"
+}</code></pre>
+      </div>
+      <ul class="hm-guards">
+        <li class="hm-rv"><h3>Results are redacted</h3>
+          <p>Passwords, tokens, API keys, webhook IDs, alarm codes and network keys are replaced in every
+            tool result, and in the server's own logs.</p></li>
+        <li class="hm-rv"><h3>Requests stay on known paths</h3>
+          <p>A crafted ID cannot turn a read into a call to another endpoint: such IDs are refused, and
+            only the endpoints the server is written to use are called.</p></li>
+        <li class="hm-rv"><h3>Templates are restricted</h3>
+          <p>A template that names a credential is refused, and credentials are removed from what it
+            renders. Templates can also be turned off.</p></li>
+        <li class="hm-rv"><h3>Radio keys never leave</h3>
+          <p>Zigbee network keys and Thread datasets are not returned at all. Blueprints are imported
+            only from known <code>https</code> sources.</p></li>
+      </ul>
+      <p class="hm-note hm-note--dark">Redaction recognises names and shapes, not every possible secret.
+        <a href="{{ 'security/' | url }}">What is protected, the settings and the limits</a></p>
+    </div>
+  </section>
+
+  <!-- Home graph -->
+  <section class="hm-sec hm-sec--tint" aria-labelledby="hm-graph">
+    <div class="hm-wrap hm-split">
+      <div>
+        <p class="hm-eyebrow">It knows where things are</p>
+        <h2 id="hm-graph">"Lumière du salon" finds the light. Whatever it is called.</h2>
+        <p class="hm-lead">
+          An entity state does not say which room it is in: that lives in Home Assistant's registries,
+          usually on the device. Hass-MCP joins them into one graph, so a search understands rooms,
+          floors and kinds of things, in French, English and Italian.
+        </p>
+        <ul class="hm-ticks">
+          <li>Works with the base install: no model, no vector database.</li>
+          <li>Accents, plurals and technical names such as <code>salle_bain_etage_04</code> are read as words.</li>
+          <li>An optional vector index adds results that share no word with the query.</li>
+        </ul>
+        <a class="hm-link hm-link--deep" href="{{ 'home-search/' | url }}">Home graph and entity search</a>
+      </div>
+      <figure class="hm-graph hm-rv" aria-label="Illustration: a search and the path it follows through the home graph">
+        <p class="hm-graph__q"><b>search_entities</b>(query=<q>température étage</q>, search_mode=<q>hybrid</q>)</p>
+        <ol class="hm-path">
+          <li><small>floor</small>Étage</li>
+          <li><small>area</small>Chambre</li>
+          <li><small>device</small>Aqara TH sensor</li>
+          <li class="hm-path__hit"><small>entity</small>sensor.lumi_weather_0412_temperature</li>
+        </ol>
+        <p class="hm-graph__why">matched: <mark>température</mark> → kind of sensor · <mark>étage</mark> → floor.
+          The entity's own name says neither.</p>
+        <figcaption>Illustration. The home is invented.</figcaption>
+      </figure>
     </div>
   </section>
 
