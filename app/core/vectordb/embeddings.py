@@ -63,15 +63,20 @@ class EmbeddingModel:
         """Initialize sentence-transformers model."""
         try:
             import sentence_transformers  # type: ignore[import-untyped]  # noqa: PLC0415
-
-            # Load model (this is synchronous but we wrap it)
-            self._model = sentence_transformers.SentenceTransformer(self.model_name)
-            logger.info(f"Loaded sentence-transformers model: {self.model_name}")
         except ImportError as e:
             raise ImportError(
                 "sentence-transformers not installed. "
-                "Install with: pip install sentence-transformers"
+                "Install with: pip install 'hass-mcp[vectordb]'"
             ) from e
+
+        device = self.config.get_embedding_device()
+        # Loading a model takes seconds: keep the event loop free meanwhile.
+        loop = asyncio.get_running_loop()
+        self._model = await loop.run_in_executor(
+            None,
+            lambda: sentence_transformers.SentenceTransformer(self.model_name, device=device),
+        )
+        logger.info(f"Loaded sentence-transformers model: {self.model_name}")
 
     async def _initialize_openai(self) -> None:
         """Initialize OpenAI embedding model."""
@@ -101,12 +106,14 @@ class EmbeddingModel:
         except ImportError as e:
             raise ImportError("cohere not installed. Install with: pip install cohere") from e
 
-    async def embed(self, texts: list[str]) -> list[list[float]]:
+    async def embed(self, texts: list[str], kind: str = "document") -> list[list[float]]:
         """
         Generate embeddings for a list of texts.
 
         Args:
             texts: List of text strings to embed
+            kind: "document" for texts being indexed, "query" for a search query.
+                Some providers embed the two differently.
 
         Returns:
             List of embedding vectors (each is a list of floats)
@@ -118,49 +125,45 @@ class EmbeddingModel:
             return []
 
         try:
+            # The three providers are blocking libraries: run them off the event loop.
+            loop = asyncio.get_running_loop()
             if self.model_type == "sentence-transformers":
-                return await self._embed_sentence_transformers(texts)
+                return await loop.run_in_executor(None, self._embed_sentence_transformers, texts)
             if self.model_type == "openai":
-                return await self._embed_openai(texts)
+                return await loop.run_in_executor(None, self._embed_openai, texts)
             if self.model_type == "cohere":
-                return await self._embed_cohere(texts)
+                return await loop.run_in_executor(None, self._embed_cohere, texts, kind)
             raise ValueError(f"Unsupported embedding model type: {self.model_type}")
         except Exception as e:
             logger.error(f"Failed to generate embeddings: {e}")
             raise
 
-    async def _embed_sentence_transformers(self, texts: list[str]) -> list[list[float]]:
+    def _embed_sentence_transformers(self, texts: list[str]) -> list[list[float]]:
         """Generate embeddings using sentence-transformers."""
-        # Sentence transformers is synchronous, but we can run it in executor
-        loop = asyncio.get_event_loop()
-        embeddings = await loop.run_in_executor(None, self._model.encode, texts)
-        # Convert numpy array to list of lists
+        embeddings = self._model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
         return [emb.tolist() for emb in embeddings]
 
-    async def _embed_openai(self, texts: list[str]) -> list[list[float]]:
+    def _embed_openai(self, texts: list[str]) -> list[list[float]]:
         """Generate embeddings using OpenAI."""
-        try:
-            response = self._model.embeddings.create(
-                model="text-embedding-3-small",
-                input=texts,
-            )
-            return [item.embedding for item in response.data]
-        except Exception as e:
-            logger.error(f"OpenAI embedding error: {e}")
-            raise
+        response = self._model.embeddings.create(model=self.config.get_openai_model(), input=texts)
+        return [item.embedding for item in response.data]
 
-    async def _embed_cohere(self, texts: list[str]) -> list[list[float]]:
+    def _embed_cohere(self, texts: list[str], kind: str = "document") -> list[list[float]]:
         """Generate embeddings using Cohere."""
-        try:
-            response = self._model.embed(
-                texts=texts,
-                model="embed-english-v3.0",
-                input_type="search_document",
-            )
-            return response.embeddings
-        except Exception as e:
-            logger.error(f"Cohere embedding error: {e}")
-            raise
+        response = self._model.embed(
+            texts=texts,
+            model=self.config.get_cohere_model(),
+            input_type="search_query" if kind == "query" else "search_document",
+        )
+        return list(response.embeddings)
+
+    def identity(self) -> str:
+        """Name the provider and model: vectors from different models cannot be mixed."""
+        if self.model_type == "openai":
+            return f"openai/{self.config.get_openai_model()}"
+        if self.model_type == "cohere":
+            return f"cohere/{self.config.get_cohere_model()}"
+        return f"{self.model_type}/{self.model_name}"
 
     def get_dimensions(self) -> int:
         """

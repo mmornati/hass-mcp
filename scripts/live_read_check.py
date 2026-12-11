@@ -48,9 +48,12 @@ from app.api import (  # noqa: E402
 from app.api import logger as log_levels  # noqa: E402
 from app.api.entities import get_entities, get_entity_state  # noqa: E402
 from app.api.templates import test_template  # noqa: E402
+from app.core.homegraph import get_home_graph  # noqa: E402
 from app.core.readonly import ReadOnlyError  # noqa: E402
 from app.core.redact import is_secret_key, redact  # noqa: E402
+from app.core.vectordb.search import search_home  # noqa: E402
 from app.core.websocket import cleanup_websocket, ws_command  # noqa: E402
+from app.tools import home as home_tools  # noqa: E402
 from app.tools.history import get_history  # noqa: E402
 
 
@@ -136,6 +139,31 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
     await check("floors", floors.get_floors())
     await check("labels", labels.get_labels())
     await check("zones", zones.list_zones())
+
+    # The home graph and the search built on it (registries joined, no vector index needed).
+    async def home_graph_and_search() -> dict:
+        graph = await get_home_graph(refresh=True)
+        inherited = sum(1 for e in graph.entities.values() if e.area_id and e.device_id)
+        populated = next((a for a in graph.areas if graph.in_area(a)), None)
+        if populated is None:
+            return {"entities": len(graph.entities), "areas": 0}
+        name = graph.areas[populated].get("name") or populated
+        answer = await search_home(name, mode="hybrid", limit=5)
+        if not answer.get("results"):
+            return {"error": f"searching the area name '{name}' found nothing"}
+        structure = await home_tools.get_home_structure(area=name)
+        if "error" in structure:
+            return structure
+        return {
+            "entities": len(graph.entities),
+            "areas": len(graph.areas),
+            "area_from_device": inherited,
+            "search_engine": answer["engine"],
+            "vector_index": answer["vector_index"].get("state")
+            or answer["vector_index"].get("reason"),
+        }
+
+    await check("home graph and search", home_graph_and_search())
     await check("tags", tags.list_tags())
     await check("blueprints", blueprints.list_blueprints())
     device_list = await check("devices", devices.get_devices())

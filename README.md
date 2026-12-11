@@ -7,7 +7,7 @@
 **Ask your home why, not only what.**
 
 An MCP server that connects Claude, Cursor and any MCP client to Home Assistant:
-50 tools to question, control, debug and configure your home,
+52 tools to question, control, debug and configure your home,
 and a read-only mode that cannot change anything.
 
 [Website](https://mmornati.github.io/hass-mcp/) ·
@@ -80,7 +80,7 @@ This fork includes significant improvements:
 
 - **Modular Architecture**: Complete refactoring from monolithic files into a modular architecture with clear separation of concerns
 - **Comprehensive Testing**: Unit and integration tests with >80% coverage
-- **Enhanced Toolset**: 50 tools (consolidated from 92 specialized ones) across 20+ categories including entities, automations, devices, areas, scenes, scripts, integrations, helpers, calendars, notifications, webhooks, backups, blueprints, zones, tags, diagnostics, statistics, and more
+- **Enhanced Toolset**: 52 tools (consolidated from 92 specialized ones) across 20+ categories including entities, automations, devices, areas, scenes, scripts, integrations, helpers, calendars, notifications, webhooks, backups, blueprints, zones, tags, diagnostics, statistics, and more
 - **CI/CD Pipeline**: Automated testing, validation, and deployment
 - **Developer Tooling**: Pre-commit hooks, linting, type checking, and security scanning
 - **Documentation**: Comprehensive documentation site built with MkDocs

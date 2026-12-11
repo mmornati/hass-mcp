@@ -312,3 +312,22 @@ def fake_ws():
     finally:
         for item in patches:
             item.stop()
+
+
+@pytest.fixture
+def small_home():
+    """Install a small home as the current home graph (no Home Assistant needed)."""
+    from app.core import homegraph
+    from app.core.vectordb import search
+    from app.core.vectordb.indexing import reset_entity_index
+    from tests.home_fixture import make_home
+
+    graph = make_home()
+    homegraph.reset_home_graph()
+    reset_entity_index()
+    search._lexical = None
+    with patch.object(homegraph, "_graph", graph):
+        yield graph
+    homegraph.reset_home_graph()
+    reset_entity_index()
+    search._lexical = None

@@ -107,7 +107,7 @@ export HASS_MCP_VECTOR_DB_COLLECTION=entities
 ### Chroma Configuration
 
 ```bash
-# Chroma database path (default: .vectordb)
+# Chroma database path (default: ~/.cache/hass-mcp/vectordb)
 export HASS_MCP_VECTOR_DB_PATH=.vectordb
 ```
 
@@ -152,7 +152,7 @@ export HASS_MCP_PINECONE_INDEX_NAME=entities
 # Embedding model type (default: sentence-transformers)
 export HASS_MCP_EMBEDDING_MODEL=sentence-transformers
 
-# Model name (default: all-MiniLM-L6-v2)
+# Model name (default: paraphrase-multilingual-MiniLM-L12-v2)
 export HASS_MCP_EMBEDDING_MODEL_NAME=all-MiniLM-L6-v2
 
 # Embedding dimensions (default: 384)
@@ -202,7 +202,7 @@ export HASS_MCP_EMBEDDING_DIMENSIONS=1024
 # Batch size for indexing (default: 100)
 export HASS_MCP_INDEXING_BATCH_SIZE=100
 
-# Auto-index on startup (default: false)
+# Build the index in the background on first search (default: true)
 export HASS_MCP_INDEXING_AUTO_INDEX=false
 
 # Update index on entity changes (default: true)
@@ -215,7 +215,7 @@ export HASS_MCP_INDEXING_UPDATE_ON_CHANGE=true
 # Default search result limit (default: 10)
 export HASS_MCP_SEARCH_DEFAULT_LIMIT=10
 
-# Similarity threshold (default: 0.7)
+# Similarity threshold (default: 0.35)
 export HASS_MCP_SEARCH_SIMILARITY_THRESHOLD=0.7
 
 # Use hybrid search (default: false)
@@ -388,5 +388,5 @@ Configuration is loaded in this order (later overrides earlier):
 ## See Also
 
 - [Vector DB Overview](vectordb.md)
-- [Entity Indexing](vectordb-indexing.md)
+- [Home Graph and Entity Search](home-search.md)
 - [Best Practices](best-practices.md)

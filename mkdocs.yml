@@ -1,5 +1,5 @@
 site_name: Hass-MCP
-site_description: The MCP server for Home Assistant. 50 tools to question, control, debug and configure your home, with a read-only mode that cannot write.
+site_description: The MCP server for Home Assistant. 52 tools to question, control, debug and configure your home, with a read-only mode that cannot write.
 site_url: https://mmornati.github.io/hass-mcp
 site_author: Hass-MCP Contributors
 
@@ -98,14 +98,11 @@ nav:
     - Migration: caching/migration.md
     - Examples: caching/examples.md
     - FAQ: caching/faq.md
-  - Vector DB:
-    - Overview: vectordb.md
+  - Search & Vector DB:
+    - Home Graph and Entity Search: home-search.md
+    - Vector DB Internals: vectordb.md
     - Configuration: vectordb-configuration.md
-    - Entity Indexing: vectordb-indexing.md
-    - Semantic Search: vectordb-search.md
     - Query Intent Classification: vectordb-classification.md
-    - Query History and Learning: vectordb-history.md
-    - Entity Relationship Graph: vectordb-relationships.md
     - Natural Language Query Processing: query-processing.md
     - Entity Description Generation: entity-descriptions.md
     - Testing: vectordb-testing.md

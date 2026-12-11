@@ -32,7 +32,7 @@ try:
     __version__ = importlib.metadata.version("hass-mcp")
 except Exception:
     # Fallback if metadata is not available (e.g., during development)
-    __version__ = "0.1.1"
+    __version__ = "1.1.0"
 
 # Initialize FastMCP with server name and version.
 # Newer FastMCP releases accept a ``version`` keyword. Older releases (<=1.21)
@@ -65,6 +65,7 @@ from app.tools import (
     events,
     helpers,
     history,
+    home,
     integrations,
     logbook,
     metrics,
@@ -89,6 +90,9 @@ register_tool(mcp, "get_entity", entities.get_entity)
 register_tool(mcp, "entity_action", entities.entity_action, WRITE)
 register_tool(mcp, "search_entities", unified.search_entities)
 register_tool(mcp, "get_entity_suggestions", entity_suggestions.get_entity_suggestions_tool)
+register_tool(mcp, "get_home_structure", home.get_home_structure)
+# The search index is local to this server: updating it does not change Home Assistant.
+register_tool(mcp, "manage_search_index", home.manage_search_index)
 
 # Register query processing tools with MCP instance
 register_tool(

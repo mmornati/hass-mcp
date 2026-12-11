@@ -631,7 +631,7 @@ wheels = [
 
 [[package]]
 name = "hass-mcp"
-version = "0.1.1"
+version = "1.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -642,6 +642,7 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "bandit" },
+    { name = "chromadb" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -656,6 +657,7 @@ redis = [
     { name = "redis" },
 ]
 test = [
+    { name = "chromadb" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -683,6 +685,8 @@ vectordb-openai = [
 requires-dist = [
     { name = "aiofiles", marker = "extra == 'file'", specifier = ">=24.1.0" },
     { name = "bandit", extras = ["toml"], marker = "extra == 'dev'", specifier = ">=1.7.6" },
+    { name = "chromadb", marker = "extra == 'dev'", specifier = ">=0.4.0" },
+    { name = "chromadb", marker = "extra == 'test'", specifier = ">=0.4.0" },
     { name = "chromadb", marker = "extra == 'vectordb'", specifier = ">=0.4.0" },
     { name = "chromadb", marker = "extra == 'vectordb-all'", specifier = ">=0.4.0" },
     { name = "chromadb", marker = "extra == 'vectordb-cohere'", specifier = ">=0.4.0" },

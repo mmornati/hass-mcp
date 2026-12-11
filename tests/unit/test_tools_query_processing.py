@@ -30,32 +30,28 @@ class TestProcessNaturalLanguageQuery:
 
     @pytest.fixture
     def mock_semantic_search(self):
-        """Create a mock semantic_search function."""
+        """Create a mock of the home search."""
         return AsyncMock(
-            return_value=[
-                {
-                    "entity_id": "light.living_room",
-                    "similarity_score": 0.92,
-                    "entity": {
+            return_value={
+                "results": [
+                    {
                         "entity_id": "light.living_room",
+                        "name": "Living Room Light",
+                        "area": "Living Room",
                         "state": "off",
-                        "attributes": {"friendly_name": "Living Room Light"},
+                        "score": 0.92,
+                        "matched": {"light": "concept", "living": "area"},
                     },
-                    "explanation": "Entity 'Living Room Light' (light) matched with 92% similarity",
-                    "metadata": {"domain": "light", "area_id": "living_room"},
-                },
-                {
-                    "entity_id": "light.salon_spot_01",
-                    "similarity_score": 0.85,
-                    "entity": {
+                    {
                         "entity_id": "light.salon_spot_01",
+                        "name": "Living Room Spot",
+                        "area": "Living Room",
                         "state": "off",
-                        "attributes": {"friendly_name": "Living Room Spot"},
+                        "score": 0.85,
+                        "matched": {"light": "concept", "living": "area"},
                     },
-                    "explanation": "Entity 'Living Room Spot' (light) matched with 85% similarity",
-                    "metadata": {"domain": "light", "area_id": "living_room"},
-                },
-            ]
+                ]
+            }
         )
 
     @pytest.mark.asyncio
@@ -63,7 +59,7 @@ class TestProcessNaturalLanguageQuery:
         """Test processing a control query."""
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Turn on the living room lights")
 
@@ -92,7 +88,7 @@ class TestProcessNaturalLanguageQuery:
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("What's the temperature in the bedroom?")
 
@@ -117,23 +113,20 @@ class TestProcessNaturalLanguageQuery:
             "refined_query": "set kitchen temperature to 22 degrees",
         }
 
-        mock_semantic_search.return_value = [
-            {
-                "entity_id": "climate.kitchen",
-                "similarity_score": 0.95,
-                "entity": {
+        mock_semantic_search.return_value = {
+            "results": [
+                {
                     "entity_id": "climate.kitchen",
-                    "state": "heat",
-                    "attributes": {"friendly_name": "Kitchen Thermostat"},
-                },
-                "explanation": "Entity 'Kitchen Thermostat' (climate) matched with 95% similarity",
-                "metadata": {"domain": "climate", "area_id": "kitchen"},
-            }
-        ]
+                    "name": "climate.kitchen",
+                    "state": "off",
+                    "score": 0.95,
+                }
+            ]
+        }
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Set kitchen temperature to 22 degrees")
 
@@ -149,7 +142,7 @@ class TestProcessNaturalLanguageQuery:
         """Test processing an empty query."""
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("")
 
@@ -177,7 +170,7 @@ class TestProcessNaturalLanguageQuery:
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Find all lights")
 
@@ -193,7 +186,7 @@ class TestProcessNaturalLanguageQuery:
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Turn on the lights")
 
@@ -206,7 +199,7 @@ class TestProcessNaturalLanguageQuery:
         """Test entity resolution in query processing."""
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Turn on the living room lights")
 
@@ -220,7 +213,7 @@ class TestProcessNaturalLanguageQuery:
         """Test execution plan building."""
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Turn on the living room lights")
 
@@ -247,23 +240,20 @@ class TestProcessNaturalLanguageQuery:
             "refined_query": "set kitchen temperature to 22 degrees",
         }
 
-        mock_semantic_search.return_value = [
-            {
-                "entity_id": "climate.kitchen",
-                "similarity_score": 0.95,
-                "entity": {
+        mock_semantic_search.return_value = {
+            "results": [
+                {
                     "entity_id": "climate.kitchen",
-                    "state": "heat",
-                    "attributes": {"friendly_name": "Kitchen Thermostat"},
-                },
-                "explanation": "Entity 'Kitchen Thermostat' (climate) matched with 95% similarity",
-                "metadata": {"domain": "climate", "area_id": "kitchen"},
-            }
-        ]
+                    "name": "climate.kitchen",
+                    "state": "off",
+                    "score": 0.95,
+                }
+            ]
+        }
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Set kitchen temperature to 22 degrees")
 
@@ -290,23 +280,20 @@ class TestProcessNaturalLanguageQuery:
             "refined_query": "open the garage door",
         }
 
-        mock_semantic_search.return_value = [
-            {
-                "entity_id": "cover.garage_door",
-                "similarity_score": 0.90,
-                "entity": {
+        mock_semantic_search.return_value = {
+            "results": [
+                {
                     "entity_id": "cover.garage_door",
-                    "state": "closed",
-                    "attributes": {"friendly_name": "Garage Door"},
-                },
-                "explanation": "Entity 'Garage Door' (cover) matched with 90% similarity",
-                "metadata": {"domain": "cover"},
-            }
-        ]
+                    "name": "cover.garage_door",
+                    "state": "off",
+                    "score": 0.90,
+                }
+            ]
+        }
 
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Open the garage door")
 
@@ -318,7 +305,7 @@ class TestProcessNaturalLanguageQuery:
         """Test result format."""
         with (
             patch("app.tools.query_processing.process_query", mock_process_query),
-            patch("app.tools.query_processing.semantic_search", mock_semantic_search),
+            patch("app.tools.query_processing.search_home", mock_semantic_search),
         ):
             result = await process_natural_language_query("Turn on the living room lights")
 

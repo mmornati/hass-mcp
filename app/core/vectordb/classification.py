@@ -11,6 +11,7 @@ from typing import Any
 
 from app.api.areas import get_areas
 from app.core.vectordb.config import VectorDBConfig, get_vectordb_config
+from app.core.vectordb.lexical import fold
 from app.core.vectordb.manager import VectorDBManager, get_vectordb_manager
 
 logger = logging.getLogger(__name__)
@@ -21,16 +22,19 @@ INTENT_PATTERNS = {
         r"\b(find|search|show|list|get|what|which|where)\b",
         r"\b(all|every|any)\b",
         r"\b(are|is|exist)\b",
+        r"\b(trouve|cherche|montre|affiche|liste|quels?|quelles?|trova|cerca|mostra)\b",
     ],
     "CONTROL": [
         r"\b(turn|switch|set|change|adjust|control|activate|deactivate)\b",
         r"\b(on|off|up|down|open|close)\b",
         r"\b(dim|brighten|increase|decrease|raise|lower)\b",
+        r"\b(allume[rz]?|eteins|eteindre|eteignez|ouvre[rz]?|ouvrir|ferme[rz]?|mets|mettre|regle[rz]?|active[rz]?|desactive[rz]?|baisse[rz]?|monte[rz]?|augmente[rz]?|diminue[rz]?|lance[rz]?|arrete[rz]?|coupe[rz]?|accendi|spegni|apri|chiudi)\b",
     ],
     "STATUS": [
         r"\b(what|how|status|state|current|check|is|are)\b",
         r"\b(temperature|brightness|level|value)\b",
         r"\b(on|off|active|inactive)\b",
+        r"\b(etat|statut|combien|quelle est|quel est|est-ce que|stato)\b",
     ],
     "CONFIGURE": [
         r"\b(configure|setup|set up|install|add|remove|delete|update|modify)\b",
@@ -43,48 +47,73 @@ INTENT_PATTERNS = {
     "ANALYZE": [
         r"\b(analyze|analysis|report|statistics|stats|history|trend|pattern)\b",
         r"\b(usage|consumption|efficiency|performance)\b",
+        r"\b(analyse|historique|statistiques?|tendance|consommation)\b",
     ],
 }
 
 # Domain prediction patterns
 DOMAIN_PATTERNS = {
-    "light": [r"\b(light|lights|lamp|lamps|bulb|bulbs|illumination|brightness)\b"],
+    "light": [
+        r"\b(light|lights|lamp|lamps|bulb|bulbs|illumination|brightness)\b",
+        r"\b(lumieres?|lampes?|eclairages?|spots?|plafonniers?|ampoules?|luce|luci)\b",
+    ],
     "sensor": [
         r"\b(sensor|sensors|temperature|humidity|motion|presence|detector)\b",
         r"\b(reading|measurement|value|data)\b",
+        r"\b(capteurs?|humidite|mouvement|detecteurs?|sensore)\b",
     ],
-    "switch": [r"\b(switch|switches|toggle|outlet|outlets|plug|plugs)\b"],
+    "switch": [
+        r"\b(switch|switches|toggle|outlet|outlets|plug|plugs)\b",
+        r"\b(prises?|interrupteurs?)\b",
+    ],
     "climate": [
         r"\b(climate|thermostat|heating|cooling|ac|air conditioning|temperature control)\b",
+        r"\b(chauffage|radiateurs?|climatisation|clim|climatiseur|riscaldamento|termostato)\b",
     ],
-    "cover": [r"\b(cover|covers|blind|blinds|curtain|curtains|shade|shades|garage)\b"],
-    "fan": [r"\b(fan|fans|ventilation|vent)\b"],
-    "lock": [r"\b(lock|locks|door lock|security)\b"],
+    "cover": [
+        r"\b(cover|covers|blind|blinds|curtain|curtains|shade|shades|garage)\b",
+        r"\b(volets?|stores?|rideaux?|portail|tapparelle?)\b",
+    ],
+    "fan": [r"\b(fan|fans|ventilation|vent)\b", r"\b(ventilateurs?|vmc)\b"],
+    "lock": [r"\b(lock|locks|door lock|security)\b", r"\b(serrures?|verrous?)\b"],
     "media_player": [
         r"\b(media|player|music|audio|speaker|speakers|tv|television|stream)\b",
+        r"\b(tele|television|televiseur|enceintes?|musique)\b",
     ],
-    "camera": [r"\b(camera|cameras|video|stream|feed)\b"],
-    "alarm_control_panel": [r"\b(alarm|security|alert|siren)\b"],
+    "camera": [r"\b(camera|cameras|video|stream|feed)\b", r"\b(cameras?|telecamera)\b"],
+    "alarm_control_panel": [r"\b(alarm|security|alert|siren)\b", r"\b(alarme|sirene)\b"],
 }
 
 # Action extraction patterns
 ACTION_PATTERNS = {
-    "on": [r"\b(turn on|switch on|activate|enable|open)\b"],
-    "off": [r"\b(turn off|switch off|deactivate|disable|close)\b"],
-    "set": [r"\b(set|set to|configure to|adjust to)\b"],
-    "increase": [r"\b(increase|raise|up|higher|more|brighten|dim up)\b"],
-    "decrease": [r"\b(decrease|lower|down|less|dim|dim down)\b"],
+    "on": [
+        r"\b(turn on|switch on|activate|enable|open)\b",
+        r"\b(allume[rz]?|active[rz]?|ouvre[rz]?|ouvrir|lance[rz]?|accendi|apri)\b",
+    ],
+    "off": [
+        r"\b(turn off|switch off|deactivate|disable|close)\b",
+        r"\b(eteins|eteindre|eteignez|desactive[rz]?|ferme[rz]?|coupe[rz]?|arrete[rz]?|spegni|chiudi)\b",
+    ],
+    "set": [r"\b(set|set to|configure to|adjust to)\b", r"\b(mets|mettre|mettez|regle[rz]?)\b"],
+    "increase": [
+        r"\b(increase|raise|up|higher|more|brighten|dim up)\b",
+        r"\b(augmente[rz]?|monte[rz]?)\b",
+    ],
+    "decrease": [
+        r"\b(decrease|lower|down|less|dim|dim down)\b",
+        r"\b(baisse[rz]?|diminue[rz]?|reduis)\b",
+    ],
     "toggle": [r"\b(toggle|switch|flip)\b"],
 }
 
 # Attribute extraction patterns
 ATTRIBUTE_PATTERNS = {
-    "brightness": [r"\b(brightness|bright|dim|illumination)\b"],
-    "color": [r"\b(color|colour|hue|rgb)\b"],
+    "brightness": [r"\b(brightness|bright|dim|illumination)\b", r"\b(luminosite|intensite)\b"],
+    "color": [r"\b(color|colour|hue|rgb)\b", r"\b(couleur)\b"],
     "color_temp": [r"\b(color temperature|color temp|colour temperature|kelvin|k)\b"],
     "temperature": [r"\b(temperature|temp|heat|cool)\b"],
-    "humidity": [r"\b(humidity|moisture)\b"],
-    "position": [r"\b(position|level|open|closed)\b"],
+    "humidity": [r"\b(humidity|moisture)\b", r"\b(humidite)\b"],
+    "position": [r"\b(position|level|open|closed)\b", r"\b(ouvert|ferme)\b"],
 }
 
 
@@ -99,7 +128,7 @@ async def classify_intent(query: str) -> tuple[str, float]:
         Tuple of (intent, confidence) where intent is one of:
         SEARCH, CONTROL, STATUS, CONFIGURE, DISCOVER, ANALYZE
     """
-    query_lower = query.lower()
+    query_lower = fold(query)
     intent_scores: dict[str, float] = {}
 
     # Score each intent based on pattern matches
@@ -139,7 +168,7 @@ async def predict_domain(query: str) -> tuple[str | None, float]:
         Tuple of (domain, confidence) where domain is one of:
         light, sensor, switch, climate, cover, fan, lock, media_player, camera, etc.
     """
-    query_lower = query.lower()
+    query_lower = fold(query)
     domain_scores: dict[str, float] = {}
 
     # Score each domain based on pattern matches
@@ -194,7 +223,7 @@ async def extract_action(query: str) -> tuple[str | None, dict[str, Any]]:
         - action: One of "on", "off", "set", "increase", "decrease", "toggle", or None
         - parameters: Dictionary with action-specific parameters
     """
-    query_lower = query.lower()
+    query_lower = fold(query)
     action_params: dict[str, Any] = {}
 
     # Check each action pattern
@@ -259,15 +288,15 @@ async def extract_entities(
         area_names: list[str] = []
         for area in areas:
             if isinstance(area, dict):
-                area_name = area.get("name", "").lower()
+                area_name = fold(area.get("name", ""))
                 area_id = area.get("area_id", "")
-                if area_name and area_name in query.lower():
+                if area_name and area_name in fold(query):
                     area_names.append(area_id)
                     filters["area_id"] = area_id
                 # Check aliases
                 aliases = area.get("aliases", [])
                 for alias in aliases:
-                    if isinstance(alias, str) and alias.lower() in query.lower():
+                    if isinstance(alias, str) and fold(alias) in fold(query):
                         area_names.append(area_id)
                         filters["area_id"] = area_id
                         break
@@ -289,7 +318,7 @@ async def extract_entities(
 
     for type_name, keywords in type_hints.items():
         for keyword in keywords:
-            if keyword in query.lower():
+            if keyword in fold(query):
                 filters["type"] = type_name
                 break
 
@@ -334,7 +363,7 @@ async def extract_parameters(query: str) -> dict[str, Any]:
                     parameters["value"] = int(int_match.group(1))
 
     # Extract attribute names
-    query_lower = query.lower()
+    query_lower = fold(query)
     for attr_name, attr_patterns in ATTRIBUTE_PATTERNS.items():
         for attr_pattern in attr_patterns:
             if re.search(attr_pattern, query_lower, re.IGNORECASE):

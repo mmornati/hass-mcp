@@ -9,6 +9,7 @@ from typing import Any
 
 from app.api.areas import get_areas
 from app.api.devices import get_device_details
+from app.core.homegraph import get_home_graph
 
 logger = logging.getLogger(__name__)
 
@@ -175,17 +176,22 @@ async def generate_entity_description_enhanced(  # noqa: PLR0915
     domain = entity_id.split(".")[0] if "." in entity_id else "unknown"
     attributes = entity.get("attributes", {})
 
-    # Get area name if not provided
-    if not area_name:
-        area_id = attributes.get("area_id")
-        if area_id:
-            area_name = await get_area_name(area_id)
-
-    # Get device info if not provided
-    if not device_info:
-        device_id = attributes.get("device_id")
-        if device_id:
-            device_info = await get_device_info(device_id)
+    # The area and the device are not in the entity state: they come from the
+    # registries, joined in the home graph.
+    if not area_name or not device_info:
+        try:
+            node = (await get_home_graph()).entities.get(entity_id)
+        except Exception as e:
+            logger.debug(f"Home graph unavailable for {entity_id}: {e}")
+            node = None
+        if node:
+            area_name = area_name or node.area_name
+            if not device_info and node.device_id:
+                device_info = {
+                    "name": node.device_name,
+                    "manufacturer": node.manufacturer,
+                    "model": node.model,
+                }
 
     # Extract metadata
     friendly_name = attributes.get("friendly_name", "")
@@ -221,7 +227,8 @@ async def generate_entity_description_enhanced(  # noqa: PLR0915
         template = DESCRIPTION_TEMPLATES["default"]
     else:
         # Fallback to simple description
-        return f"{friendly_name} - {domain} entity in the {area_name} area. Currently {state}."
+        where = "" if area_name == "unknown area" else f" in the {area_name} area"
+        return f"{friendly_name} - {domain} entity{where}. Currently {state}."
 
     # Prepare template variables
     template_vars: dict[str, Any] = {
@@ -254,9 +261,16 @@ async def generate_entity_description_enhanced(  # noqa: PLR0915
             f"{friendly_name} - {domain} entity in the {area_name} area. Currently {state}."
         )
 
-    # Clean up description
-    description = description.replace("unknown area", "an area")
-    description = description.replace("unknown device", "a device")
+    # Leave out what is not known rather than writing a placeholder.
+    for missing in (
+        " in the unknown area area",
+        " Part of the unknown unknown system.",
+        " Part of unknown device.",
+        " Manufactured by unknown.",
+        " (generic)",
+        " Measures .",
+    ):
+        description = description.replace(missing, "")
     description = description.replace("unknown", "N/A")
 
     return description

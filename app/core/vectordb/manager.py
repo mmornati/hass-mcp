@@ -111,12 +111,13 @@ class VectorDBManager:
 
         return await self.backend.health_check()
 
-    async def embed_texts(self, texts: list[str]) -> list[list[float]]:
+    async def embed_texts(self, texts: list[str], kind: str = "document") -> list[list[float]]:
         """
         Generate embeddings for a list of texts.
 
         Args:
             texts: List of text strings to embed
+            kind: "document" for indexed texts, "query" for a search query
 
         Returns:
             List of embedding vectors
@@ -127,7 +128,7 @@ class VectorDBManager:
         if not self.embedding_model:
             raise RuntimeError("Embedding model not initialized")
 
-        return await self.embedding_model.embed(texts)
+        return await self.embedding_model.embed(texts, kind)
 
     async def add_vectors(
         self,
@@ -190,7 +191,7 @@ class VectorDBManager:
             raise RuntimeError("Embedding model not initialized")
 
         # Generate query embedding
-        query_embeddings = await self.embed_texts([query_text])
+        query_embeddings = await self.embed_texts([query_text], kind="query")
         query_vector = query_embeddings[0]
 
         # Search

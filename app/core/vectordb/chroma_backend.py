@@ -4,12 +4,25 @@ This module provides Chroma implementation of the vector DB backend interface.
 """
 
 import logging
+from pathlib import Path
 from typing import Any
 
 from app.core.vectordb.backend import VectorDBBackend
 from app.core.vectordb.config import VectorDBConfig, get_vectordb_config
 
 logger = logging.getLogger(__name__)
+
+
+def _clean(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Keep the values Chroma stores: text, numbers and booleans. None is refused."""
+    return {k: v for k, v in metadata.items() if isinstance(v, (str, int, float, bool))}
+
+
+def _metadatas(metadata: list[dict[str, Any]] | None, ids: list[str]) -> list[dict[str, Any]]:
+    """One non-empty metadata dictionary per vector."""
+    if not metadata or len(metadata) != len(ids):
+        return [{"id": item_id} for item_id in ids]
+    return [_clean(item) or {"id": item_id} for item, item_id in zip(metadata, ids, strict=True)]
 
 
 class ChromaBackend(VectorDBBackend):
@@ -40,7 +53,14 @@ class ChromaBackend(VectorDBBackend):
 
             # Create persistent client
             persist_directory = self.config.get_chroma_path()
-            self.client = chromadb.PersistentClient(path=persist_directory)
+            # The index holds entity names and locations: keep it private to the user.
+            directory = Path(persist_directory).expanduser()
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            directory.chmod(0o700)
+            self.client = chromadb.PersistentClient(
+                path=str(directory),
+                settings=chromadb.Settings(anonymized_telemetry=False),
+            )
             self._initialized = True
             logger.info(f"Initialized Chroma backend at {persist_directory}")
         except ImportError as e:
@@ -74,8 +94,10 @@ class ChromaBackend(VectorDBBackend):
                 logger.warning(f"Collection {collection_name} already exists")
                 return
 
-            # Create collection with metadata
-            collection_metadata = metadata or {}
+            # Cosine distance, so that 1 - distance is the cosine similarity whatever
+            # the embedding model. Chroma defaults to squared L2 and refuses empty
+            # metadata.
+            collection_metadata = {"hnsw:space": "cosine", **_clean(metadata or {})}
             self.client.create_collection(
                 name=collection_name,
                 metadata=collection_metadata,
@@ -123,17 +145,9 @@ class ChromaBackend(VectorDBBackend):
         try:
             collection = self.client.get_collection(name=collection_name)
 
-            # Convert metadata format
-            metadatas = metadata or [{}] * len(vectors)
-            if len(metadatas) != len(vectors):
-                metadatas = [{}] * len(vectors)
-
-            # Add vectors
-            collection.add(
-                embeddings=vectors,
-                ids=ids,
-                metadatas=metadatas,
-            )
+            # upsert, not add: add silently ignores an ID that already exists, so a
+            # re-indexed entity would keep its old vector.
+            collection.upsert(embeddings=vectors, ids=ids, metadatas=_metadatas(metadata, ids))
             logger.debug(f"Added {len(vectors)} vectors to collection {collection_name}")
         except Exception as e:
             logger.error(f"Failed to add vectors to Chroma: {e}")
@@ -153,8 +167,10 @@ class ChromaBackend(VectorDBBackend):
         try:
             collection = self.client.get_collection(name=collection_name)
 
-            # Build where clause from filter_metadata
-            where = filter_metadata or {}
+            # Chroma accepts one condition per clause: several are joined with $and.
+            where: dict[str, Any] = _clean(filter_metadata or {})
+            if len(where) > 1:
+                where = {"$and": [{key: value} for key, value in where.items()]}
 
             # Search
             results = collection.query(
@@ -198,17 +214,7 @@ class ChromaBackend(VectorDBBackend):
         try:
             collection = self.client.get_collection(name=collection_name)
 
-            # Convert metadata format
-            metadatas = metadata or [{}] * len(vectors)
-            if len(metadatas) != len(vectors):
-                metadatas = [{}] * len(vectors)
-
-            # Update vectors (Chroma uses upsert for updates)
-            collection.update(
-                embeddings=vectors,
-                ids=ids,
-                metadatas=metadatas,
-            )
+            collection.update(embeddings=vectors, ids=ids, metadatas=_metadatas(metadata, ids))
             logger.debug(f"Updated {len(vectors)} vectors in collection {collection_name}")
         except Exception as e:
             logger.error(f"Failed to update vectors in Chroma: {e}")
@@ -277,8 +283,12 @@ class ChromaBackend(VectorDBBackend):
             count = collection.count()
 
             # Get sample to determine dimensions
-            sample = collection.peek(limit=1)
-            dimensions = len(sample["embeddings"][0]) if sample.get("embeddings") else 0
+            dimensions = 0
+            if count:
+                sample = collection.get(limit=1, include=["embeddings"])
+                embeddings = sample.get("embeddings")
+                if embeddings is not None and len(embeddings) > 0:
+                    dimensions = len(embeddings[0])
 
             return {
                 "count": count,
@@ -294,3 +304,25 @@ class ChromaBackend(VectorDBBackend):
         self.client = None
         self._initialized = False
         logger.info("Closed Chroma backend")
+
+    async def upsert_vectors(
+        self,
+        collection_name: str,
+        vectors: list[list[float]],
+        ids: list[str],
+        metadata: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Add vectors, replacing the ones whose ID already exists."""
+        await self.add_vectors(collection_name, vectors, ids, metadata)
+
+    async def list_metadata(self, collection_name: str) -> dict[str, dict[str, Any]]:
+        """Return the stored metadata of every vector, by ID."""
+        if not self._initialized:
+            await self.initialize()
+        collection = self.client.get_collection(name=collection_name)
+        stored = collection.get(include=["metadatas"])
+        metadatas = stored.get("metadatas") or [{}] * len(stored["ids"])
+        return {
+            item_id: dict(meta or {})
+            for item_id, meta in zip(stored["ids"], metadatas, strict=True)
+        }

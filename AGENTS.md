@@ -34,7 +34,7 @@ This document provides comprehensive guidance for AI coding agents working on th
 
 ### Project Statistics
 
-- **50 tools** (unified tools consolidated from 92 specialized ones, plus history, metrics, traces, dashboards, add-ons, updates, to-do, HACS, camera)
+- **52 tools** (unified tools consolidated from 92 specialized ones, plus history, metrics, traces, dashboards, add-ons, updates, to-do, HACS, camera, home structure, search index)
 - **20+ categories** (entities, automations, devices, areas, etc.)
 - **3-layer architecture** (Core, API, Tools)
 - **>80% test coverage** requirement
@@ -85,12 +85,14 @@ hass-mcp/
 │   │   ├── client.py       # HTTP client management (get_client())
 │   │   ├── websocket.py    # WebSocket client (ws_command()) - registries, traces, dashboards
 │   │   ├── readonly.py     # Read-only mode: transport-level allowlist of reads
+│   │   ├── homegraph.py    # Home graph: floor -> area -> device -> entity, from the registries
 │   │   ├── registry.py     # register_tool(): READ/WRITE classification of every tool
 │   │   ├── decorators.py   # async_handler, error decorators
 │   │   ├── errors.py       # Error handling utilities
 │   │   ├── types.py        # Shared type definitions
 │   │   ├── cache/          # Caching system (memory, redis, file backends)
-│   │   └── vectordb/       # Vector database for semantic search
+│   │   └── vectordb/       # Entity search: lexical.py (words, always on), search.py (fusion),
+│   │                       # indexing.py + chroma_backend.py (optional vector index)
 │   │
 │   ├── api/                # API layer (business logic)
 │   │   ├── base.py         # BaseAPI class (inherit for new APIs)
@@ -384,6 +386,12 @@ register_tool(mcp, "manage_thing", my_domain.manage_thing, write_actions={"actio
 - Every tool and resource result is redacted by `async_handler` (`app/core/redact.py`).
   Do not return credentials on purpose and do not log payloads. See `docs/security.md`.
 - In unit tests use the `fake_ws` fixture (`tests/conftest.py`).
+- An entity state has **no area and no device**: never read `area_id` or `device_id` from
+  state attributes. Use the home graph (`app.core.homegraph.get_home_graph()`), which joins
+  the registries; in tests, the `small_home` fixture installs a small one.
+- Entity search (`app.core.vectordb.search.search_home`) must keep working without the
+  optional `vectordb` extra. Tests of the vector index run against a real Chroma
+  (`tests/unit/test_vectordb_chroma_real.py`), not a mock.
 - `scripts/live_read_check.py` exercises every read path against a real instance with
   read-only mode forced on. Extend it when adding a read. Never test writes against a
   real instance without the owner's explicit agreement.

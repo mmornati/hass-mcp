@@ -8,7 +8,7 @@ import logging
 from typing import Any
 
 from app.core.vectordb.classification import process_query  # noqa: PLC0415
-from app.core.vectordb.search import semantic_search  # noqa: PLC0415
+from app.core.vectordb.search import search_home  # noqa: PLC0415
 
 logger = logging.getLogger(__name__)
 
@@ -166,78 +166,47 @@ async def _resolve_entities(
     limit: int = 10,
 ) -> list[dict[str, Any]]:
     """
-    Resolve entity references to actual entity IDs using semantic search.
+    Resolve what a query refers to into entity IDs, using the home search.
 
     Args:
         query: Natural language query
-        domain: Predicted domain filter
-        entity_filters: Entity filters (area_id, etc.)
-        intent: Query intent
+        domain: Predicted domain. Not used as a filter: the search already ranks by
+            the kind of entity the words designate, and a wrong prediction would hide
+            the right answer.
+        entity_filters: Entity filters (area_id, ...)
+        intent: Query intent. A command keeps only confident matches.
         limit: Maximum number of entities to return
 
     Returns:
         List of resolved entities with confidence scores
     """
-    if intent == "SEARCH":
-        # For search queries, use semantic search to find entities
-        try:
-            area_id = entity_filters.get("area_id") if entity_filters else None
-            semantic_results = await semantic_search(
-                query=query,
-                domain=domain,
-                area_id=area_id,
-                limit=limit,
-                similarity_threshold=0.5,  # Lower threshold for entity resolution
-            )
-
-            entities = []
-            for result in semantic_results:
-                entity_id = result.get("entity_id")
-                if not entity_id:
-                    continue
-
-                entities.append(
-                    {
-                        "entity_id": entity_id,
-                        "confidence": round(result.get("similarity_score", 0.0), 3),
-                        "match_reason": result.get("explanation", "Semantic match"),
-                    }
-                )
-
-            return entities
-        except Exception as e:
-            logger.warning(f"Semantic search failed for entity resolution: {e}")
-            return []
-
-    # For control/status queries, also use semantic search
     try:
         area_id = entity_filters.get("area_id") if entity_filters else None
-        semantic_results = await semantic_search(
-            query=query,
-            domain=domain,
-            area_id=area_id,
-            limit=limit,
-            similarity_threshold=0.6,  # Higher threshold for control queries
-        )
-
-        entities = []
-        for result in semantic_results:
-            entity_id = result.get("entity_id")
-            if not entity_id:
-                continue
-
-            entities.append(
-                {
-                    "entity_id": entity_id,
-                    "confidence": round(result.get("similarity_score", 0.0), 3),
-                    "match_reason": result.get("explanation", "Semantic match"),
-                }
-            )
-
-        return entities
+        answer = await search_home(query, area=area_id, limit=limit, mode="hybrid")
+        if "error" in answer and area_id:
+            answer = await search_home(query, limit=limit, mode="hybrid")
     except Exception as e:
-        logger.warning(f"Semantic search failed for entity resolution: {e}")
+        logger.warning(f"Entity resolution failed: {e}")
         return []
+
+    # A command must not reach an entity that only loosely matches.
+    # (An automation that merely mentions the light scores about 0.6.)
+    minimum = 0.3 if intent == "SEARCH" else 0.7
+    entities = []
+    for result in answer.get("results", []):
+        score = float(result.get("score", 0.0))
+        if score < minimum:
+            continue
+        entity = {
+            "entity_id": result["entity_id"],
+            "name": result.get("name"),
+            "area": result.get("area"),
+            "state": result.get("state"),
+            "confidence": round(score, 3),
+            "match_reason": result.get("matched") or "similar meaning",
+        }
+        entities.append({k: v for k, v in entity.items() if v is not None})
+    return entities
 
 
 async def _build_execution_plan(

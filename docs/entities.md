@@ -29,15 +29,25 @@ Claude: [Uses get_entity]
 
 ### `search_entities` (Unified Tool)
 
-Unified entity search tool that replaces `list_entities`, `search_entities_tool`, and `semantic_search_entities_tool`. Supports multiple search modes: keyword, semantic, and hybrid.
+Finds entities by listing, by exact text, or from a description in natural language.
+See [Home Graph and Entity Search](home-search.md) for how the search works.
 
 **Parameters:**
-- `query` (optional): Search query string. If None, returns all entities (up to limit)
+- `query` (optional): Search text. If None, lists entities (keyword mode only)
 - `domain` (optional): Filter by domain, e.g., `light`, `switch`, `sensor`
-- `search_mode` (optional): Search mode - `"keyword"` (default), `"semantic"`, or `"hybrid"`
+- `search_mode` (optional):
+    - `"keyword"` (default): entities whose ID, name, state or attributes contain the text.
+      When nothing contains it, the query is retried word by word
+    - `"hybrid"`: natural language in French, English or Italian ("lumière du salon",
+      "upstairs bathroom temperature"). Uses the area, floor, device and labels of each
+      entity, and the optional vector index when it is installed
+    - `"semantic"`: ranks by meaning only when the vector index is ready; otherwise as `hybrid`
 - `limit` (optional): Maximum number of results (default: 100)
-- `area_id` (optional): Area filter for semantic search
-- `similarity_threshold` (optional): Similarity threshold for semantic search (default: 0.7)
+- `area_id` (optional): Area filter: an area ID, name or alias (hybrid/semantic)
+- `floor` (optional): Floor filter: a floor ID, name or alias (hybrid/semantic)
+- `state` (optional): Keep only entities in this state, e.g. `on` (hybrid/semantic)
+- `similarity_threshold` (optional): Minimum similarity for results found by meaning only
+  (default: 0.35)
 
 **Example Usage:**
 ```
@@ -50,7 +60,7 @@ Claude: [Uses search_entities with domain="light", search_mode="keyword"]
 ...
 
 User: "Find lights in the living room"
-Claude: [Uses search_entities with query="lights", area_id="living_room", search_mode="semantic"]
+Claude: [Uses search_entities with query="lights", area_id="Living Room", search_mode="hybrid"]
 ✅ Found 5 lights in living room:
 - light.living_room (on)
 - light.living_room_spot_01 (on)
