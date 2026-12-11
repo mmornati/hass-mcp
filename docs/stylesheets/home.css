@@ -50,6 +50,7 @@
 .hm-sec--dark .hm-eyebrow, .hm-hero .hm-eyebrow { color: var(--hm-sky); }
 .hm-split { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem; align-items: center; }
 .hm-split--start { align-items: start; }
+.hm-split > * { min-width: 0; }
 
 /* Buttons */
 .hm-cta { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.5rem; }
@@ -157,7 +158,8 @@
 .hm-sec--joined { padding-top: 0; }
 .hm-sec--joined > .hm-wrap { padding-top: 4.2rem; border-top: 1px solid rgba(255, 255, 255, 0.09); }
 .hm-redact { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem; margin-top: 2rem; }
-.hm-redact .hm-pre { margin: 0; }
+.hm-redact .hm-pre { margin: 0; min-width: 0; }
+.hm-redact code { white-space: pre-wrap; overflow-wrap: anywhere; }
 .hm-dim { color: #6f8a9e; }
 .hm-redact del { color: #ff9d8a; text-decoration: none; background: rgba(255, 120, 100, 0.12); border-radius: 0.2rem; }
 .hm-redact ins { color: #7fe3b0; text-decoration: none; background: rgba(90, 220, 160, 0.12); border-radius: 0.2rem; }
@@ -166,7 +168,7 @@
 .hm-guards h3 { color: #fff; font-size: 0.85rem; }
 .hm-guards p { color: #a9c0d1; font-size: 0.74rem; margin-top: 0.35rem; }
 .hm-guards code { background: rgba(255, 255, 255, 0.1); color: #e9f3fa; }
-.hm-note--dark { color: #8fa9bc; }
+.hm .hm-note--dark { color: #8fa9bc; }
 .hm-note--dark a { color: var(--hm-sky) !important; font-weight: 700; }
 
 /* Home graph */
