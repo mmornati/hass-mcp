@@ -131,13 +131,45 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
     results.append(
         ("template naming a credential is refused", "error" in named, str(named.get("error"))[:40])
     )
-    dump = await test_template("{{ states.camera | map(attribute='attributes') | list }}")
-    dumped = json.dumps(redact(dump))
-    leaked = [value for value in secrets_found if value in dumped]
-    results.append(
-        ("template dump carries no credential", not leaked, f"{len(leaked)} credentials in output")
+    # Dump, through a template, the attributes of the domains whose entities carry a
+    # credential. Each rendering must succeed (an error would make this check pass for
+    # the wrong reason) and none may carry one of the credentials found above. A value is
+    # looked for whole and by its first 24 characters, in case it was only cut.
+    secret_domains = sorted(
+        {
+            state["entity_id"].split(".")[0]
+            for state in raw_states
+            for key, value in (state.get("attributes") or {}).items()
+            if is_secret_key(key) and isinstance(value, str) and len(value) >= 16
+        }
     )
-    await check("ordinary template", test_template("{{ states | count }}"))
+    rendered, errors, leaked = 0, [], []
+    for name in secret_domains:
+        dump = await test_template(f"{{{{ states.{name} | map(attribute='attributes') | list }}}}")
+        if "result" not in dump:
+            errors.append(f"{name}: {str(dump.get('error'))[:50]}")
+            continue
+        rendered += len(str(dump["result"]))
+        dumped = json.dumps(redact(dump))
+        leaked += [value for value in secrets_found if value[:24] in dumped]
+    results.append(
+        (
+            "template dump carries no credential",
+            not errors and not leaked and (rendered > 0 or not secret_domains),
+            "; ".join(errors)
+            or f"{len(secret_domains)} domains, {rendered} characters, {len(leaked)} credentials",
+        )
+    )
+    count = await test_template("{{ states | count }}")
+    results.append(
+        (
+            "ordinary template",
+            str(count.get("result", "")).strip().isdigit(),
+            f"result: {str(count.get('result', count))[:40]}",
+        )
+    )
+    invalid = await test_template("{{ states | no_such_filter }}")
+    results.append(("invalid template reports the reason", "error" in invalid, str(invalid)[:60]))
 
     await check("states", get_entities(lean=True, limit=0))
     area_list = await check("areas", areas.get_areas())

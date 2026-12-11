@@ -11,7 +11,7 @@ from typing import Any, cast
 from app.config import HA_URL, get_ha_headers
 from app.core import get_client
 from app.core.decorators import handle_api_errors
-from app.core.redact import REDACTED
+from app.core.redact import REDACTED, redact
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,17 @@ def check_template(template_string: str) -> str | None:
             "(HASS_MCP_TEMPLATES=restricted)."
         )
     return None
+
+
+def _error_message(response: Any) -> str:
+    """The reason Home Assistant gives for refusing a template."""
+    try:
+        body = response.json()
+        if isinstance(body, dict) and body.get("message"):
+            return str(body["message"])
+    except ValueError:
+        pass
+    return str(response.text or "Home Assistant could not render the template")[:500]
 
 
 def scrub_template_result(value: Any) -> Any:
@@ -137,7 +148,8 @@ async def test_template(  # noqa: PT001 (function name not matching pytest namin
 
     payload: dict[str, Any] = {"template": template_string}
     if entity_context:
-        payload["entity_id"] = entity_context
+        # Made available to the template as variables: {{ entity_id }}.
+        payload["variables"] = entity_context
 
     response = await client.post(
         f"{HA_URL}/api/template",
@@ -153,5 +165,10 @@ async def test_template(  # noqa: PT001 (function name not matching pytest namin
             "template": template_string,
         }
 
+    if response.status_code == 400:
+        # Home Assistant answers 400 with the reason when the template is invalid.
+        return {"error": _error_message(response), "template": template_string}
+
     response.raise_for_status()
-    return cast(dict[str, Any], scrub_template_result(response.json()))
+    # The REST API answers with the rendered text, not with JSON.
+    return cast(dict[str, Any], redact({"result": scrub_template_result(response.text)}))

@@ -21,18 +21,18 @@ async def test_template_tool(
 
     Args:
         template_string: The Jinja2 template string to test
-        entity_context: Optional dictionary of entity IDs to provide as context
+        entity_context: Optional variables made available to the template, e.g.
+            {"entity_id": "light.living_room"} is read as {{ entity_id }}
                          (e.g., {"entity_id": "light.living_room"})
 
     Returns:
         Dictionary containing:
-        - result: The rendered template result
-        - listeners: Entity listeners (if applicable)
-        - error: Error message if template rendering failed
+        - result: The rendered template, as text
+        - error: The reason given by Home Assistant if the template is invalid
 
     Examples:
         template_string="{{ states('sensor.temperature') }}" - test simple template
-        template_string="{{ states('light.living_room') }}", entity_context={"entity_id": "light.living_room"}
+        template_string="{{ states(entity_id) }}", entity_context={"entity_id": "light.living_room"}
 
     Note:
         Template testing API might not be available in all Home Assistant versions.
