@@ -78,7 +78,8 @@ jobs:
     name: Home Assistant ${{ matrix.version }}
     needs: versions
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Long enough to wait for the image of a release that was just announced.
+    timeout-minutes: 180
     # The development image is tomorrow's code: a failure there is a warning, not a break.
     continue-on-error: ${{ matrix.version == 'dev' }}
     strategy:
