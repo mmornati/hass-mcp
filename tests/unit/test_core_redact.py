@@ -207,3 +207,56 @@ class TestFileCachePermissions:
         with patch.object(file_cache, "aiofiles", object()):
             file_cache.FileCacheBackend(cache_dir=str(target))
         assert (target.stat().st_mode & 0o777) == 0o700
+
+
+class TestKeyedText:
+    """Credentials inside printed structures (redact_keyed_text)."""
+
+    @pytest.mark.parametrize(
+        ("text", "secret"),
+        [
+            ("{'access_token': 'abc123'}", "abc123"),
+            ('{"password": "hun\\"ter2"}', "ter2"),
+            ("{'api_key': 'it\\'s-secret'}", "secret"),
+            ("pin_code: 1234", "1234"),
+            ("password = hunter2", "hunter2"),
+        ],
+    )
+    def test_value_of_a_credential_key_is_replaced(self, text, secret):
+        from app.core.redact import redact_keyed_text
+
+        assert secret not in redact_keyed_text(text)
+
+    def test_other_keys_are_kept(self):
+        from app.core.redact import redact_keyed_text
+
+        text = "{'friendly_name': 'Salon', 'brightness': 128, 'on': True}"
+        assert redact_keyed_text(text) == text
+
+    def test_disabled(self, monkeypatch):
+        from app.core.redact import redact_keyed_text
+
+        monkeypatch.setenv("HASS_MCP_REDACT", "false")
+        assert redact_keyed_text("{'password': 'x'}") == "{'password': 'x'}"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "'password': '" + "\\" * 5000 + "x",
+            "'password': \"" + "\\" * 5001,
+            "'password': '" + "a" * 200_000,
+            "password" * 30_000,
+            "'" * 100_000,
+            "'k': 'v', " * 20_000,
+            "a" * 200_000 + ":",
+        ],
+    )
+    def test_hostile_text_is_handled_quickly(self, text):
+        """An unterminated value full of backslashes used to take exponential time."""
+        import time
+
+        from app.core.redact import redact_keyed_text
+
+        start = time.monotonic()
+        redact_keyed_text(text)
+        assert time.monotonic() - start < 2.0

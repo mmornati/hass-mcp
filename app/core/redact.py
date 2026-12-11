@@ -263,12 +263,14 @@ def redact_text(text: str) -> str:
     return text
 
 
-# A key and its value as they appear in printed structures (JSON, Python repr, YAML):
+# A key and its value as they appear in printed structures (JSON, Python repr, YAML).
+# In a quoted value a backslash is only ever read together with the character it
+# escapes, so each text has a single way to match (no catastrophic backtracking):
 #   "access_token": "abc"   'pin': 1234   password = hunter2
 _KEYED_VALUE = re.compile(
     r"""(?P<key>(?P<kq>['"])[^'"\n]{1,80}(?P=kq)|[A-Za-z_][A-Za-z0-9_.-]{0,79})"""
     r"""(?P<sep>\s*[:=]\s*)"""
-    r"""(?P<value>(?P<vq>['"])(?:\\.|(?!(?P=vq)).)*(?P=vq)|[^\s,}\])'"]+)"""
+    r"""(?P<value>(?P<vq>['"])(?:\\.|(?!(?P=vq))[^\\])*(?P=vq)|[^\s,}\])'"]+)"""
 )
 
 

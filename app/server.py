@@ -32,7 +32,7 @@ try:
     __version__ = importlib.metadata.version("hass-mcp")
 except Exception:
     # Fallback if metadata is not available (e.g., during development)
-    __version__ = "1.1.1"
+    __version__ = "1.1.2"
 
 # Initialize FastMCP with server name and version.
 # Newer FastMCP releases accept a ``version`` keyword. Older releases (<=1.21)
