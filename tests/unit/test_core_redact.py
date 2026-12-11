@@ -207,3 +207,56 @@ class TestFileCachePermissions:
         with patch.object(file_cache, "aiofiles", object()):
             file_cache.FileCacheBackend(cache_dir=str(target))
         assert (target.stat().st_mode & 0o777) == 0o700
+
+
+class TestKeyedText:
+    """Credentials inside printed structures (redact_keyed_text)."""
+
+    @pytest.mark.parametrize(
+        ("text", "secret"),
+        [
+            ("{'access_token': 'abc123'}", "abc123"),
+            ('{"password": "hun\\"ter2"}', "ter2"),
+            ("{'api_key': 'it\\'s-secret'}", "secret"),
+            ("pin_code: 1234", "1234"),
+            ("password = hunter2", "hunter2"),
+        ],
+    )
+    def test_value_of_a_credential_key_is_replaced(self, text, secret):
+        from app.core.redact import redact_keyed_text
+
+        assert secret not in redact_keyed_text(text)
+
+    def test_other_keys_are_kept(self):
+        from app.core.redact import redact_keyed_text
+
+        text = "{'friendly_name': 'Salon', 'brightness': 128, 'on': True}"
+        assert redact_keyed_text(text) == text
+
+    def test_disabled(self, monkeypatch):
+        from app.core.redact import redact_keyed_text
+
+        monkeypatch.setenv("HASS_MCP_REDACT", "false")
+        assert redact_keyed_text("{'password': 'x'}") == "{'password': 'x'}"
+
+    HOSTILE = {
+        "unterminated_backslashes": "'password': '" + "\\" * 5000 + "x",
+        "unterminated_backslashes_double_quote": "'password': \"" + "\\" * 5001,
+        "unterminated_long_value": "'password': '" + "a" * 200_000,
+        "repeated_key_name": "password" * 30_000,
+        "only_quotes": "'" * 100_000,
+        "many_pairs": "'k': 'v', " * 20_000,
+        "long_bare_key": "a" * 200_000 + ":",
+    }
+
+    # Short names: the texts themselves would be printed as test IDs.
+    @pytest.mark.parametrize("name", sorted(HOSTILE))
+    def test_hostile_text_is_handled_quickly(self, name):
+        """An unterminated value full of backslashes used to take exponential time."""
+        import time
+
+        from app.core.redact import redact_keyed_text
+
+        start = time.monotonic()
+        redact_keyed_text(self.HOSTILE[name])
+        assert time.monotonic() - start < 2.0
