@@ -147,7 +147,7 @@
       </ul>
       <div class="hm-stats">
         <div><strong>50</strong><span>tools, down from 92, so the tool list costs fewer tokens</span></div>
-        <div><strong>24</strong><span>kinds of item behind three tools: list, get, manage</span></div>
+        <div><strong>25</strong><span>kinds of item behind three tools: list, get, manage</span></div>
         <div><strong>3</strong><span>history sources, picked from the range you ask for</span></div>
         <div><strong>7</strong><span>guided prompts for common jobs</span></div>
       </div>
@@ -231,7 +231,8 @@
 <script>
   (function () {
     var els = document.querySelectorAll('.hm-rv');
-    if (!('IntersectionObserver' in window)) { els.forEach(function (e) { e.classList.add('is-in'); }); return; }
+    if (!('IntersectionObserver' in window)) return;
+    document.querySelector('.hm').classList.add('hm-js');
     var io = new IntersectionObserver(function (entries) {
       entries.forEach(function (en) { if (en.isIntersecting) { en.target.classList.add('is-in'); io.unobserve(en.target); } });
     }, { rootMargin: '0px 0px -8% 0px' });

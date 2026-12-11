@@ -1,4 +1,15 @@
-/* Landing page (overrides/home.html). Everything is scoped under .hm. */
+/* Site colours (every page), then the landing page (overrides/home.html), scoped under .hm. */
+
+:root, [data-md-color-scheme="default"], [data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #071521;
+  --md-primary-fg-color--light: #0b2033;
+  --md-primary-fg-color--dark: #04101a;
+  --md-primary-bg-color: #ffffff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
+  --md-accent-fg-color: #0b8fd6;
+}
+[data-md-color-scheme="default"] { --md-typeset-a-color: #0a7bbd; }
+[data-md-color-scheme="slate"] { --md-typeset-a-color: #3ec6ff; --md-accent-fg-color: #3ec6ff; }
 
 .hm {
   --hm-night: #071521;
@@ -71,7 +82,7 @@
   -webkit-mask-image: linear-gradient(#000 55%, transparent);
 }
 .hm-hero__in { position: relative; display: grid; grid-template-columns: 1fr 1.05fr; gap: 3rem; align-items: center; }
-.hm-hero h1 { font-size: clamp(2.1rem, 5vw, 3.3rem); line-height: 1.05; color: #fff; }
+.hm-hero h1 { font-size: clamp(2rem, 4.3vw, 2.8rem); line-height: 1.08; color: #fff; }
 .hm-hero h1 em { font-style: normal; color: var(--hm-sky); }
 .hm-hero .hm-lead { font-size: 1rem; }
 .hm-facts { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; list-style: none; margin: 1.8rem 0 0; padding: 0; color: #8fa9bc; font-size: 0.72rem; }
@@ -108,8 +119,8 @@
   .hm-s3 { animation-delay: 2s !important; }
   .hm-s4 { animation-delay: 2.8s !important; }
   .hm-s5 { animation-delay: 3.8s !important; }
-  .hm-rv { opacity: 0; transform: translateY(0.8rem); transition: opacity 0.5s ease, transform 0.5s ease; }
-  .hm-rv.is-in { opacity: 1; transform: none; }
+  .hm-js .hm-rv { opacity: 0; transform: translateY(0.8rem); transition: opacity 0.5s ease, transform 0.5s ease; }
+  .hm-js .hm-rv.is-in { opacity: 1; transform: none; }
 }
 @keyframes hm-in { to { opacity: 1; transform: none; } }
 
@@ -181,3 +192,6 @@
   .hm-cards { grid-template-columns: 1fr; }
   .hm-cover { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Tool names in the first column of reference tables stay on one line. */
+.md-typeset td:first-child code { white-space: nowrap; }

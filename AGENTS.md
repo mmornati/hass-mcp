@@ -575,7 +575,9 @@ uv run pytest tests/ -s
 
 1. Create `docs/my-domain.md`
 2. Add to `mkdocs.yml` navigation
-3. Update `README.md` if significant feature
+3. Add every new tool to `docs/tools.md` (`tests/unit/test_docs_tool_reference.py` checks
+   the page against the registry)
+4. Update `README.md` if significant feature
 
 ### Step 6: Verify
 
