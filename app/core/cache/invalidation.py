@@ -18,72 +18,40 @@ logger = logging.getLogger(__name__)
 class InvalidationStrategy:
     """Advanced invalidation strategies for cache management."""
 
-    # Define hierarchical cache key structure
-    # Parent patterns invalidate all child patterns
+    # Cache keys are "{prefix}:{function}:{arguments}", for example
+    # "automations:get_automation_config:automation_id=morning" or
+    # "entities:state:entities:get_entity_state:entity_id=light.kitchen:...".
+    # A pattern such as "automations:*" therefore already covers everything cached
+    # under its prefix. This table adds what lives under ANOTHER prefix and is built
+    # from the same data: clearing the pattern on the left also clears those on the right.
     HIERARCHY = {
-        "entities": {
-            "entities:*": ["entities:state:*", "entities:list:*", "entities:get:*"],
-            "entities:state:*": ["entities:state:id=*"],
-            "entities:list:*": ["entities:list:domain=*", "entities:list:search=*"],
-        },
-        "automations": {
-            "automations:*": ["automations:list:*", "automations:config:*"],
-            "automations:config:*": ["automations:config:id=*"],
+        "registry": {
+            # Devices and the entities of an area are read from the registries.
+            "registry:*": ["devices:*", "areas:*"],
         },
         "areas": {
-            "areas:*": ["areas:list:*", "areas:entities:*"],
-            "areas:entities:*": ["areas:entities:id=*"],
+            # Devices carry the area they are in.
+            "areas:*": ["devices:*"],
         },
-        "scenes": {
-            "scenes:*": ["scenes:list:*", "scenes:config:*"],
-        },
-        "scripts": {
-            "scripts:*": ["scripts:list:*", "scripts:config:*"],
-        },
-        "devices": {
-            "devices:*": ["devices:list:*", "devices:details:*", "devices:statistics:*"],
+        "integrations": {
+            # Removing or disabling an integration removes its devices and entities.
+            "integrations:*": ["devices:*", "registry:*", "entities:*"],
         },
     }
 
-    # Define invalidation chains for common operations
+    # Named groups of patterns for common writes. Use with @invalidate_cache(chain=...).
     INVALIDATION_CHAINS = {
-        "entity_update": [
-            "entities:state:id={entity_id}*",
-            "entities:list:*",  # May include this entity
-            "domains:summary:domain={domain}*",
-            "areas:entities:*",  # If entity is in an area
-        ],
-        "entity_action": [
-            "entities:state:id={entity_id}*",
-            "entities:list:*",
-        ],
-        "automation_update": [
-            "automations:config:id={automation_id}*",
-            "automations:list:*",
-        ],
-        "automation_create": [
-            "automations:list:*",
-        ],
-        "automation_delete": [
-            "automations:config:id={automation_id}*",
-            "automations:list:*",
-        ],
-        "area_update": [
-            "areas:list:*",
-            "areas:entities:id={area_id}*",
-        ],
-        "scene_create": [
-            "scenes:list:*",
-        ],
-        "scene_update": [
-            "scenes:config:id={scene_id}*",
-            "scenes:list:*",
-        ],
-        "device_update": [
-            "devices:list:*",
-            "devices:details:id={device_id}*",
-            "devices:statistics:*",
-        ],
+        # A state changed: single states, lists and domain summaries all carry states.
+        "entity_update": ["entities:*", "areas:get_area_entities:*"],
+        "entity_action": ["entities:*", "areas:get_area_entities:*"],
+        "automation_update": ["automations:*"],
+        "automation_create": ["automations:*"],
+        "automation_delete": ["automations:*"],
+        "area_update": ["areas:*"],
+        "scene_create": ["scenes:*"],
+        "scene_update": ["scenes:*"],
+        "device_update": ["devices:*", "registry:*"],
+        "blueprint_import": ["blueprints:*"],
     }
 
     @classmethod
@@ -108,36 +76,10 @@ class InvalidationStrategy:
         visited.add(pattern)
         patterns = [pattern]
 
-        # Don't expand specific patterns (patterns with IDs) - only expand parent patterns
-        # Specific patterns like "entities:state:id=light.living_room*" should not expand
-        # Only general patterns like "entities:*" or "entities:state:*" should expand
-        is_specific_pattern = (
-            "id=" in pattern or ":" in pattern.split("*")[0] if "*" in pattern else False
-        )
-
-        # Check all hierarchies for this pattern
-        for _domain, hierarchy in cls.HIERARCHY.items():
-            # Only expand if pattern is a parent pattern in the hierarchy
-            if pattern in hierarchy:
-                # Add all children
-                children = hierarchy[pattern]
-                patterns.extend(children)
-                # Recursively expand children (but not if already visited)
-                for child in children:
-                    if child not in visited:
-                        expanded = cls.expand_pattern(child, visited)
-                        patterns.extend(expanded)
-            elif not is_specific_pattern:
-                # Only check for parent pattern matches if this is not a specific pattern
-                # Check if pattern matches a parent pattern
-                for parent, children in hierarchy.items():
-                    if cls._pattern_matches(pattern, parent):
-                        patterns.extend(children)
-                        # Recursively expand children (but not if already visited)
-                        for child in children:
-                            if child not in visited:
-                                expanded = cls.expand_pattern(child, visited)
-                                patterns.extend(expanded)
+        for hierarchy in cls.HIERARCHY.values():
+            for child in hierarchy.get(pattern, []):
+                if child not in visited:
+                    patterns.extend(cls.expand_pattern(child, visited))
 
         # Remove duplicates while preserving order
         seen = set()
@@ -213,8 +155,8 @@ class InvalidationStrategy:
             Resolved pattern string
 
         Examples:
-            >>> resolve_pattern_template("entities:state:id={entity_id}*", entity_id="light.living_room")
-            "entities:state:id=light.living_room*"
+            >>> resolve_pattern_template("entities:state:*entity_id={entity_id}:*", entity_id="light.kitchen")
+            "entities:state:*entity_id=light.kitchen:*"
         """
         try:
             return pattern.format(**kwargs)
@@ -234,15 +176,11 @@ class InvalidationStrategy:
             Entity ID if found, None otherwise
 
         Examples:
-            >>> extract_entity_id_from_key("entities:state:id=light.living_room")
+            >>> extract_entity_id_from_key("entities:state:entities:get_entity_state:entity_id=light.living_room:fields=None")
             "light.living_room"
         """
         # Try to extract entity_id from common patterns
-        patterns = [
-            r"entities:state:id=([^:]+)",
-            r"entities:get:id=([^:]+)",
-            r"entity_id=([^:]+)",
-        ]
+        patterns = [r"entity_id=([^:]+)"]
 
         for pattern in patterns:
             match = re.search(pattern, cache_key)
@@ -263,15 +201,11 @@ class InvalidationStrategy:
             Domain if found, None otherwise
 
         Examples:
-            >>> extract_domain_from_key("entities:list:domain=light")
+            >>> extract_domain_from_key("entities:get_entities:domain=light:limit=100")
             "light"
         """
         # Try to extract domain from common patterns
-        patterns = [
-            r"domain=([^:]+)",
-            r"entities:list:domain=([^:]+)",
-            r"domains:summary:domain=([^:]+)",
-        ]
+        patterns = [r"(?:^|:)domain=([^:]+)"]
 
         for pattern in patterns:
             match = re.search(pattern, cache_key)
@@ -302,29 +236,9 @@ class InvalidationStrategy:
         Returns:
             List of patterns that should be invalidated when this key changes
         """
-        patterns = []
-
-        # Extract information from cache key
-        entity_id = cls.extract_entity_id_from_key(cache_key)
-        domain = cls.extract_domain_from_key(cache_key)
-
-        # If entity state changes, invalidate related caches
-        if entity_id:
-            patterns.append(f"entities:state:id={entity_id}*")
-            patterns.append("entities:list:*")  # Entity list may include this entity
-
-            if domain:
-                patterns.append(f"domains:summary:domain={domain}*")
-
-            # Areas may contain this entity
-            patterns.append("areas:entities:*")
-
-        # If domain summary changes, invalidate entity list for that domain
-        if domain and "domains:summary" in cache_key:
-            patterns.append(f"entities:list:domain={domain}*")
-
-        # If area entities change, invalidate area-related caches
-        if "areas:entities" in cache_key:
-            patterns.append("areas:list:*")
-
+        prefix = cache_key.split(":", 1)[0]
+        patterns = [f"{prefix}:*"] if prefix else []
+        for extra in cls.expand_pattern(f"{prefix}:*")[1:]:
+            if extra not in patterns:
+                patterns.append(extra)
         return patterns

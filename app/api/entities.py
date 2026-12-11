@@ -10,7 +10,7 @@ from typing import Any, cast
 from app.config import HA_URL, get_ha_headers
 from app.core import DEFAULT_LEAN_FIELDS, DOMAIN_IMPORTANT_ATTRIBUTES, get_client
 from app.core.cache.decorator import cached
-from app.core.cache.ttl import TTL_LONG, TTL_SHORT
+from app.core.cache.ttl import TTL_SHORT
 from app.core.decorators import handle_api_errors
 
 logger = logging.getLogger(__name__)
@@ -146,25 +146,10 @@ def should_cache_entities(args: tuple[Any, ...], kwargs: dict[str, Any], result:
     return True
 
 
-def get_entities_ttl(args: tuple[Any, ...], kwargs: dict[str, Any], result: Any) -> int:
-    """Determine TTL based on whether lean mode is used or fields are specified."""
-    # If lean=False or fields are specified, we're including state info, use TTL_SHORT
-    # If lean=True and no fields, we're getting metadata only, use TTL_LONG
-    lean = kwargs.get("lean", True)
-    fields = kwargs.get("fields")
-
-    # If fields are specified, we're including state info
-    if fields:
-        return TTL_SHORT
-    # If lean=False, we're including state info
-    if not lean:
-        return TTL_SHORT
-    # Otherwise, metadata only, use TTL_LONG
-    return TTL_LONG
-
-
 @handle_api_errors
-@cached(ttl=get_entities_ttl, key_prefix="entities", condition=should_cache_entities)
+# Every list carries the state of its entities, lean or not, so it lives as long as a
+# single state does.
+@cached(ttl=TTL_SHORT, key_prefix="entities", condition=should_cache_entities)
 async def get_entities(
     domain: str | None = None,
     search_query: str | None = None,

@@ -41,7 +41,7 @@ async def get_entity(
     return await get_entity_state(entity_id, lean=True)
 
 
-@invalidate_cache(pattern="entities:state:*")
+@invalidate_cache(chain="entity_action")
 async def entity_action(entity_id: str, action: str, params: dict[str, Any] | None = None) -> dict:
     """
     Perform an action on a Home Assistant entity (on, off, toggle).

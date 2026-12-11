@@ -44,7 +44,7 @@ class MemoryCacheBackend(CacheBackend):
     In-memory cache backend using Python dictionaries.
 
     This backend stores cache entries in memory with TTL support.
-    It uses OrderedDict for LRU-like behavior when max_size is reached.
+    When max_size is reached, the entry stored first is removed (first in, first out).
     """
 
     def __init__(self, max_size: int = 1000):
@@ -100,7 +100,7 @@ class MemoryCacheBackend(CacheBackend):
             # Create cache entry
             entry = CacheEntry(value, expires_at)
 
-            # Check if we need to evict entries (LRU-like behavior)
+            # Check if we need to evict entries (first in, first out)
             if key not in self._cache and len(self._cache) >= self.max_size:
                 # Remove oldest entry (first in dict)
                 if self._cache:

@@ -16,8 +16,18 @@ CACHE_ENABLED: bool = os.environ.get("HASS_MCP_CACHE_ENABLED", "true").lower() i
     "yes",
 )
 CACHE_BACKEND: str = os.environ.get("HASS_MCP_CACHE_BACKEND", "memory").lower()
-CACHE_DEFAULT_TTL: int = int(os.environ.get("HASS_MCP_CACHE_DEFAULT_TTL", "300"))
-CACHE_MAX_SIZE: int = int(os.environ.get("HASS_MCP_CACHE_MAX_SIZE", "1000"))
+
+
+def _int_env(name: str, default: int) -> int:
+    """Read an integer setting; a value that is not a number falls back to the default."""
+    try:
+        return int(os.environ.get(name, str(default)))
+    except ValueError:
+        return default
+
+
+CACHE_DEFAULT_TTL: int = _int_env("HASS_MCP_CACHE_DEFAULT_TTL", 300)
+CACHE_MAX_SIZE: int = _int_env("HASS_MCP_CACHE_MAX_SIZE", 1000)
 REDIS_URL: str | None = os.environ.get("HASS_MCP_CACHE_REDIS_URL")
 CACHE_DIR: str = os.environ.get("HASS_MCP_CACHE_DIR", ".cache")
 

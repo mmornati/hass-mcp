@@ -121,14 +121,45 @@ class TestRedisCacheBackend:
         """Test delete operation."""
         redis_backend._client.delete = AsyncMock(return_value=1)
         await redis_backend.delete("test_key")
-        redis_backend._client.delete.assert_called_once_with("test_key")
+        redis_backend._client.delete.assert_called_once_with("hass-mcp:test_key")
 
     @pytest.mark.asyncio
     async def test_clear(self, redis_backend):
-        """Test clear operation."""
+        """Clear deletes this backend's own keys, and never flushes the database."""
+        seen = {}
+
+        async def mock_scan_iter(match=None):
+            seen["match"] = match
+            for key in (b"hass-mcp:a", b"hass-mcp:b"):
+                yield key
+
+        redis_backend._client.scan_iter = mock_scan_iter
+        redis_backend._client.delete = AsyncMock(return_value=2)
         redis_backend._client.flushdb = AsyncMock(return_value=True)
+
         await redis_backend.clear()
-        redis_backend._client.flushdb.assert_called_once()
+
+        assert seen["match"] == "hass-mcp:*"
+        redis_backend._client.delete.assert_called_once_with(b"hass-mcp:a", b"hass-mcp:b")
+        redis_backend._client.flushdb.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_keys_are_namespaced(self, redis_backend):
+        """Keys are stored under a prefix and returned without it."""
+        seen = {}
+
+        async def mock_scan_iter(match=None):
+            seen["match"] = match
+            yield b"hass-mcp:entities:get_entities:"
+
+        redis_backend._client.scan_iter = mock_scan_iter
+        redis_backend._client.set = AsyncMock(return_value=True)
+
+        assert await redis_backend.keys("entities:*") == ["entities:get_entities:"]
+        assert seen["match"] == "hass-mcp:entities:*"
+
+        await redis_backend.set("k", {"a": 1})
+        assert redis_backend._client.set.call_args.args[0] == "hass-mcp:k"
 
     @pytest.mark.asyncio
     async def test_exists(self, redis_backend):
@@ -275,7 +306,12 @@ class TestRedisCacheBackend:
     @pytest.mark.asyncio
     async def test_size_async(self, redis_backend):
         """Test async_size method."""
-        redis_backend._client.dbsize = AsyncMock(return_value=10)
+
+        async def mock_scan_iter(match=None):
+            for index in range(10):
+                yield f"hass-mcp:k{index}".encode()
+
+        redis_backend._client.scan_iter = mock_scan_iter
         size = await redis_backend.async_size()
         assert size == 10
 

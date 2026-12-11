@@ -161,13 +161,25 @@ class CacheConfig:
 
     def _build_endpoint_ttls(self) -> None:
         """Build endpoint TTL mapping from configuration."""
-        endpoints = self._config_data.get("endpoints", {})
+        endpoints = self._config_data.get("endpoints") or {}
+        if not isinstance(endpoints, dict):
+            logger.warning("Cache configuration: 'endpoints' must be a mapping, ignored")
+            return
         for endpoint, config in endpoints.items():
-            if isinstance(config, dict) and "ttl" in config:
-                self._endpoint_ttls[endpoint] = int(config["ttl"])
-            elif isinstance(config, int):
+            if isinstance(config, bool):
+                continue
+            if isinstance(config, int):
                 # Simple format: endpoint: ttl
-                self._endpoint_ttls[endpoint] = int(config)
+                self._endpoint_ttls[endpoint] = config
+            elif isinstance(config, dict):
+                # {"ttl": n} for the whole module, and {"function": n | {"ttl": n}}
+                # for one function of it (what update_endpoint_ttl writes).
+                for name, entry in config.items():
+                    seconds = entry.get("ttl") if isinstance(entry, dict) else entry
+                    if isinstance(seconds, bool) or not isinstance(seconds, int):
+                        continue
+                    key = endpoint if name == "ttl" else f"{endpoint}.{name}"
+                    self._endpoint_ttls[key] = seconds
 
     def get_endpoint_ttl(self, domain: str, operation: str | None = None) -> int | None:
         """
@@ -253,7 +265,9 @@ class CacheConfig:
                 self._config_data["endpoints"][domain] = {}
             self._config_data["endpoints"][domain][operation] = {"ttl": ttl}
         else:
-            self._config_data["endpoints"][domain] = {"ttl": ttl}
+            if not isinstance(self._config_data["endpoints"][domain], dict):
+                self._config_data["endpoints"][domain] = {}
+            self._config_data["endpoints"][domain]["ttl"] = ttl
 
     def get_all_config(self) -> dict[str, Any]:
         """Get the complete configuration dictionary."""

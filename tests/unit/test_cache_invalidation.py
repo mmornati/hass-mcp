@@ -25,8 +25,8 @@ class TestPatternExpansion:
         result = await cache.invalidate("entities:*", hierarchical=True)
 
         assert result["total_invalidated"] >= 3  # Should invalidate entities entries
-        assert "entities:*" in result["expanded_patterns"]
-        assert len(result["expanded_patterns"]) > 1  # Should have expanded
+        # A prefix pattern already covers everything under it: nothing to add.
+        assert result["expanded_patterns"] == ["entities:*"]
 
         # Verify automations entry still exists
         value = await cache.get("automations:list:")
@@ -50,39 +50,36 @@ class TestPatternExpansion:
 class TestInvalidationChains:
     """Test invalidation chains."""
 
-    @pytest.mark.asyncio
-    async def test_get_invalidation_chain(self):
-        """Test getting invalidation chain."""
-        chain = InvalidationStrategy.get_invalidation_chain(
-            "entity_update", entity_id="light.living_room", domain="light"
-        )
+    def test_entity_chain_covers_states_lists_and_summaries(self):
+        """A state change clears everything cached under the entities prefix."""
+        chain = InvalidationStrategy.get_invalidation_chain("entity_action")
 
-        assert len(chain) > 0
-        assert any("light.living_room" in pattern for pattern in chain)
-        assert any("entities:state:id=light.living_room" in pattern for pattern in chain)
-        assert any("entities:list:*" in pattern for pattern in chain)
+        assert "entities:*" in chain
 
-    @pytest.mark.asyncio
-    async def test_get_invalidation_chain_automation(self):
-        """Test automation invalidation chain."""
+    def test_automation_chain(self):
+        """Automation chains clear the automations prefix."""
         chain = InvalidationStrategy.get_invalidation_chain(
             "automation_update", automation_id="automation_1"
         )
 
-        assert len(chain) > 0
-        assert any("automation_1" in pattern for pattern in chain)
-        assert any("automations:config:id=automation_1" in pattern for pattern in chain)
-        assert any("automations:list:*" in pattern for pattern in chain)
+        assert chain == ["automations:*"]
 
-    @pytest.mark.asyncio
-    async def test_get_invalidation_chain_missing_variable(self):
-        """Test invalidation chain with missing variable."""
-        # Should not raise error, but include original pattern
-        chain = InvalidationStrategy.get_invalidation_chain("entity_update", entity_id="light.1")
+    def test_unknown_chain(self):
+        """An unknown chain name is an error."""
+        with pytest.raises(ValueError, match="not found"):
+            InvalidationStrategy.get_invalidation_chain("nope")
 
-        assert len(chain) > 0
-        # Should still include patterns that don't require domain
-        assert any("entities:list:*" in pattern for pattern in chain)
+    def test_related_prefixes_are_cleared_together(self):
+        """Clearing the registries also clears what is built from them."""
+        expanded = InvalidationStrategy.expand_pattern("registry:*")
+
+        assert expanded[0] == "registry:*"
+        assert "devices:*" in expanded
+        assert "areas:*" in expanded
+
+    def test_narrow_pattern_is_not_widened(self):
+        """A pattern narrower than a prefix clears only what it names."""
+        assert InvalidationStrategy.expand_pattern("entities:state:*") == ["entities:state:*"]
 
 
 class TestTemplateResolution:
@@ -113,57 +110,40 @@ class TestTemplateResolution:
         assert resolved == pattern
 
 
+STATE_KEY = "entities:state:entities:get_entity_state:entity_id=light.living_room:fields=None"
+
+
 class TestKeyExtraction:
-    """Test extracting information from cache keys."""
+    """Test extracting information from cache keys, as @cached builds them."""
 
     def test_extract_entity_id_from_key(self):
-        """Test extracting entity_id from cache key."""
-        key = "entities:state:id=light.living_room"
-        entity_id = InvalidationStrategy.extract_entity_id_from_key(key)
-
-        assert entity_id == "light.living_room"
+        assert InvalidationStrategy.extract_entity_id_from_key(STATE_KEY) == "light.living_room"
 
     def test_extract_domain_from_key(self):
-        """Test extracting domain from cache key."""
-        key = "entities:list:domain=light"
-        domain = InvalidationStrategy.extract_domain_from_key(key)
-
-        assert domain == "light"
+        key = "entities:get_entities:domain=light:fields=None:limit=100"
+        assert InvalidationStrategy.extract_domain_from_key(key) == "light"
 
     def test_extract_domain_from_entity_id(self):
-        """Test extracting domain from entity_id in key."""
-        key = "entities:state:id=light.living_room"
-        domain = InvalidationStrategy.extract_domain_from_key(key)
+        assert InvalidationStrategy.extract_domain_from_key(STATE_KEY) == "light"
 
-        assert domain == "light"
-
-    def test_extract_domain_from_domain_summary(self):
-        """Test extracting domain from domain summary key."""
-        key = "domains:summary:domain=light"
-        domain = InvalidationStrategy.extract_domain_from_key(key)
-
-        assert domain == "light"
+    def test_extract_nothing(self):
+        assert InvalidationStrategy.extract_entity_id_from_key("areas:get_areas:") is None
+        assert InvalidationStrategy.extract_domain_from_key("areas:get_areas:") is None
 
 
 class TestDependencyPatterns:
     """Test building dependency patterns."""
 
-    def test_build_dependency_patterns_entity_state(self):
-        """Test building dependency patterns for entity state."""
-        key = "entities:state:id=light.living_room"
-        patterns = InvalidationStrategy.build_dependency_patterns(key)
+    def test_entity_key_depends_on_its_prefix(self):
+        assert InvalidationStrategy.build_dependency_patterns(STATE_KEY) == ["entities:*"]
 
-        assert len(patterns) > 0
-        assert any("entities:state:id=light.living_room" in p for p in patterns)
-        assert any("entities:list:*" in p for p in patterns)
+    def test_registry_key_brings_related_prefixes(self):
+        patterns = InvalidationStrategy.build_dependency_patterns(
+            "registry:entity_registry:list_entity_registry:"
+        )
 
-    def test_build_dependency_patterns_domain_summary(self):
-        """Test building dependency patterns for domain summary."""
-        key = "domains:summary:domain=light"
-        patterns = InvalidationStrategy.build_dependency_patterns(key)
-
-        assert len(patterns) > 0
-        assert any("entities:list:domain=light" in p for p in patterns)
+        assert patterns[0] == "registry:*"
+        assert "devices:*" in patterns
 
 
 class TestInvalidationDecorator:
@@ -349,7 +329,7 @@ class TestInvalidationManager:
         result = await cache.invalidate("entities:*", hierarchical=True)
 
         assert result["total_invalidated"] >= 3
-        assert len(result["expanded_patterns"]) > 1
+        assert result["expanded_patterns"] == ["entities:*"]
 
     @pytest.mark.asyncio
     async def test_cleanup_expired(self):
