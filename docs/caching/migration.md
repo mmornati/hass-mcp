@@ -2,419 +2,109 @@
 
 ## Overview
 
-This guide explains how to enable caching on an existing Hass-MCP installation, migrate between backends, and update configuration.
+This page explains how to switch cache backend and how to move settings between environment variables and a configuration file. Caching is on by default, so there is nothing to migrate to start using it.
 
-## Enabling Caching on Existing Installation
+Cached data is never worth migrating. It is a copy of what Home Assistant holds, and the longest lifetime is one hour. Every switch below starts with an empty cache, which fills again as calls are made.
 
-### Step 1: Verify Current Configuration
+## Switching Backend
 
-Check if caching is already enabled:
+The backend is chosen once, when the server starts. Every switch follows the same steps:
+
+1. Install the Python package of the new backend, if it needs one.
+2. Change the settings.
+3. Restart the server.
+4. Check the result.
+
+### To Redis
 
 ```bash
-echo $HASS_MCP_CACHE_ENABLED
-# If unset, caching is enabled by default
+uv sync --extra redis
+
+export HASS_MCP_CACHE_BACKEND=redis
+export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/1
 ```
 
-### Step 2: Enable Caching (if disabled)
+Use a Redis database that holds nothing else.
+
+### To File
 
 ```bash
-export HASS_MCP_CACHE_ENABLED=true
+uv sync --extra file
+
+export HASS_MCP_CACHE_BACKEND=file
+export HASS_MCP_CACHE_DIR=/var/cache/hass-mcp
 ```
 
-Or in configuration file:
+The directory is created by the server with mode 700.
 
-```json
-{
-  "enabled": true
-}
-```
+### Back to Memory
 
-### Step 3: Choose Backend
-
-Select appropriate backend based on your use case:
-
-**Memory Backend (Default):**
 ```bash
 export HASS_MCP_CACHE_BACKEND=memory
 ```
 
-**Redis Backend:**
-```bash
-export HASS_MCP_CACHE_BACKEND=redis
-export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0
-```
+Or remove `HASS_MCP_CACHE_BACKEND`: memory is the default.
 
-**File Backend:**
-```bash
-export HASS_MCP_CACHE_BACKEND=file
-export HASS_MCP_CACHE_DIR=.cache
-```
+### Check the Result
 
-### Step 4: Verify Caching is Working
+The server log at start names the backend: `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`. A warning that mentions `Falling back to memory backend` means the new backend could not be created; the usual cause is the missing package.
 
-```python
-from app.api.system import get_cache_statistics
+The `backend` field of `get_system_data(data_type="cache_statistics")` shows the configured name, even after a fallback. Rely on the log, or check the class from Python:
 
-stats = await get_cache_statistics()
-print(f"Cache enabled: {stats['enabled']}")
-print(f"Backend: {stats['backend']}")
-```
-
-## Backend Migration
-
-### Migrating from Memory to Redis
-
-**Step 1: Install Redis package:**
-```bash
-pip install redis
-# Or with uv
-uv pip install redis
-```
-
-**Step 2: Start Redis server:**
-```bash
-# Using Docker
-docker run -d -p 6379:6379 redis:latest
-
-# Or install Redis locally
-# (See Redis documentation for your OS)
-```
-
-**Step 3: Update configuration:**
-```bash
-export HASS_MCP_CACHE_BACKEND=redis
-export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0
-```
-
-**Step 4: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-# Cache will be empty initially (expected)
-```
-
-**Step 5: Verify migration:**
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
 backend = await manager._get_backend()
-print(f"Backend: {backend.__class__.__name__}")
-# Should be RedisCacheBackend
+print(type(backend).__name__)   # MemoryCacheBackend, RedisCacheBackend or FileCacheBackend
 ```
 
-### Migrating from Memory to File
+### Clean Up the Old Backend
 
-**Step 1: Install aiofiles package:**
-```bash
-pip install aiofiles
-# Or with uv
-uv pip install aiofiles
-```
+- **File**: delete the old cache directory.
+- **Redis**: flush the database the cache used (`redis-cli -n 1 FLUSHDB`), if nothing else uses it.
+- **Memory**: nothing to do.
 
-**Step 2: Create cache directory:**
-```bash
-mkdir -p .cache
-chmod 755 .cache
-```
+## Moving Settings
 
-**Step 3: Update configuration:**
-```bash
-export HASS_MCP_CACHE_BACKEND=file
-export HASS_MCP_CACHE_DIR=.cache
-```
+### From Environment Variables to a File
 
-**Step 4: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-# Cache will be empty initially (expected)
-```
+Write the same values in `~/.hass-mcp/cache_config.json`:
 
-**Step 5: Verify migration:**
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(f"Backend: {backend.__class__.__name__}")
-# Should be FileCacheBackend
-```
-
-### Migrating from File to Redis
-
-**Step 1: Install Redis package:**
-```bash
-pip install redis
-```
-
-**Step 2: Start Redis server:**
-```bash
-docker run -d -p 6379:6379 redis:latest
-```
-
-**Step 3: Update configuration:**
-```bash
-export HASS_MCP_CACHE_BACKEND=redis
-export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0
-```
-
-**Step 4: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-# Cache will be empty initially (expected)
-```
-
-**Note:** Cache data from file backend is not automatically migrated. Cache will be rebuilt as endpoints are called.
-
-### Migrating from Redis to File
-
-**Step 1: Install aiofiles package:**
-```bash
-pip install aiofiles
-```
-
-**Step 2: Create cache directory:**
-```bash
-mkdir -p .cache
-chmod 755 .cache
-```
-
-**Step 3: Update configuration:**
-```bash
-export HASS_MCP_CACHE_BACKEND=file
-export HASS_MCP_CACHE_DIR=.cache
-```
-
-**Step 4: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-# Cache will be empty initially (expected)
-```
-
-**Note:** Cache data from Redis is not automatically migrated. Cache will be rebuilt as endpoints are called.
-
-## Configuration Migration
-
-### Migrating from Environment Variables to Configuration File
-
-**Step 1: Create configuration file:**
 ```json
 {
   "enabled": true,
-  "backend": "memory",
-  "default_ttl": 300,
-  "max_size": 1000,
-  "endpoints": {
-    "entities": {
-      "get_state": {
-        "ttl": 60
-      }
-    }
-  }
+  "backend": "redis",
+  "redis_url": "redis://localhost:6379/1",
+  "max_size": 1000
 }
 ```
 
-**Step 2: Specify configuration file:**
-```bash
-export HASS_MCP_CACHE_CONFIG_FILE=/path/to/cache_config.json
-```
+Then remove the matching `HASS_MCP_CACHE_*` variables. A variable that is still set overrides the file.
 
-**Step 3: Remove environment variables (optional):**
-```bash
-# Environment variables still take precedence
-# But you can remove them if using config file
-unset HASS_MCP_CACHE_BACKEND
-unset HASS_MCP_CACHE_DEFAULT_TTL
-```
+### From a File to Environment Variables
 
-### Migrating from Configuration File to Environment Variables
+| File key | Variable |
+|----------|----------|
+| `enabled` | `HASS_MCP_CACHE_ENABLED` |
+| `backend` | `HASS_MCP_CACHE_BACKEND` |
+| `default_ttl` | `HASS_MCP_CACHE_DEFAULT_TTL` |
+| `max_size` | `HASS_MCP_CACHE_MAX_SIZE` |
+| `redis_url` | `HASS_MCP_CACHE_REDIS_URL` |
+| `cache_dir` | `HASS_MCP_CACHE_DIR` |
 
-**Step 1: Export environment variables:**
-```bash
-export HASS_MCP_CACHE_ENABLED=true
-export HASS_MCP_CACHE_BACKEND=memory
-export HASS_MCP_CACHE_DEFAULT_TTL=300
-export HASS_MCP_CACHE_MAX_SIZE=1000
-```
+The `endpoints` key has no variable. Delete the file, or it is still read for the keys that no variable overrides.
 
-**Step 2: Remove configuration file (optional):**
-```bash
-rm ~/.hass-mcp/cache_config.json
-```
+## Turning the Cache Off
 
-**Note:** Environment variables take precedence over configuration files.
-
-## TTL Configuration Migration
-
-### Updating TTL Values
-
-**Step 1: Update configuration file:**
-```json
-{
-  "endpoints": {
-    "entities": {
-      "get_state": {
-        "ttl": 120
-      }
-    }
-  }
-}
-```
-
-**Step 2: Reload configuration:**
-```python
-from app.core.cache.config import get_cache_config
-
-config = get_cache_config()
-config.reload()
-```
-
-**Step 3: Verify TTL:**
-```python
-from app.core.cache.config import get_cache_config
-
-config = get_cache_config()
-ttl = config.get_endpoint_ttl("entities", "get_state")
-print(f"TTL: {ttl} seconds")
-```
-
-## Cache Data Migration
-
-### Manual Cache Migration
-
-Cache data is not automatically migrated between backends. To migrate:
-
-**Step 1: Export cache data (if needed):**
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-keys = await manager.keys()
-
-# Export cache data
-cache_data = {}
-for key in keys:
-    value = await manager.get(key)
-    if value is not None:
-        cache_data[key] = value
-
-# Save to file
-import json
-with open("cache_export.json", "w") as f:
-    json.dump(cache_data, f)
-```
-
-**Step 2: Import cache data (if needed):**
-```python
-from app.core.cache.manager import get_cache_manager
-import json
-
-manager = await get_cache_manager()
-
-# Load from file
-with open("cache_export.json", "r") as f:
-    cache_data = json.load(f)
-
-# Import cache data
-for key, value in cache_data.items():
-    await manager.set(key, value, ttl=300)
-```
-
-**Note:** Manual migration is usually not necessary. Cache will rebuild automatically as endpoints are called.
-
-## Rollback Procedures
-
-### Rollback to Previous Backend
-
-**Step 1: Update configuration:**
-```bash
-export HASS_MCP_CACHE_BACKEND=memory
-```
-
-**Step 2: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-```
-
-**Step 3: Verify rollback:**
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(f"Backend: {backend.__class__.__name__}")
-```
-
-### Disable Caching
-
-**Step 1: Disable caching:**
 ```bash
 export HASS_MCP_CACHE_ENABLED=false
 ```
 
-**Step 2: Restart Hass-MCP:**
-```bash
-# Restart the MCP server
-```
-
-**Step 3: Verify caching is disabled:**
-```python
-from app.api.system import get_cache_statistics
-
-stats = await get_cache_statistics()
-print(f"Cache enabled: {stats['enabled']}")
-# Should be False
-```
-
-## Best Practices
-
-1. **Test migration in development first**
-2. **Backup configuration before migration**
-3. **Monitor cache performance after migration**
-4. **Verify cache is working correctly**
-5. **Keep old configuration as backup**
-
-## Troubleshooting Migration
-
-### Migration Issues
-
-If migration fails:
-
-1. **Check logs** for errors
-2. **Verify backend is available** (Redis, file system)
-3. **Check permissions** (file backend)
-4. **Verify configuration** is correct
-5. **Rollback** to previous configuration if needed
-
-### Cache Not Working After Migration
-
-1. **Verify backend is initialized:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   backend = await manager._get_backend()
-   print(f"Backend: {backend.__class__.__name__}")
-   ```
-
-2. **Check cache statistics:**
-   ```python
-   from app.api.system import get_cache_statistics
-
-   stats = await get_cache_statistics()
-   print(stats)
-   ```
-
-3. **Clear cache and rebuild:**
-   ```python
-   from app.core.cache.manager import get_cache_manager
-
-   manager = await get_cache_manager()
-   await manager.clear()
-   ```
+Restart the server. `cache_enabled` in the cache statistics is then `false`.
 
 ## Additional Resources
 
-- [Architecture Documentation](architecture.md)
 - [Configuration Guide](configuration.md)
-- [User Guide](user-guide.md)
 - [Troubleshooting Guide](troubleshooting.md)
+- [Examples](examples.md)

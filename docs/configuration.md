@@ -48,8 +48,8 @@ Hass-MCP uses the following environment variables:
   - Options: `true`, `false`, `1`, `0`, `yes`, `no`
 - **`HASS_MCP_CACHE_BACKEND`**: Cache backend type (default: `memory`)
   - Options: `memory`, `redis`, `file`
-- **`HASS_MCP_CACHE_DEFAULT_TTL`**: Default cache TTL in seconds (default: `300`)
-- **`HASS_MCP_CACHE_MAX_SIZE`**: Maximum cache size (default: `1000`)
+- **`HASS_MCP_CACHE_DEFAULT_TTL`**: TTL in seconds for a cached function that sets none (default: `300`). The built-in data has fixed lifetimes
+- **`HASS_MCP_CACHE_MAX_SIZE`**: Maximum number of entries, memory backend only (default: `1000`)
 - **`HASS_MCP_CACHE_REDIS_URL`**: Redis URL for Redis backend (optional)
   - Example: `redis://localhost:6379/0`
 - **`HASS_MCP_CACHE_DIR`**: Cache directory for file backend (default: `.cache`)
@@ -230,111 +230,28 @@ For remote Home Assistant instances:
 
 ## Cache Configuration
 
-The caching system reduces API calls to Home Assistant by caching relatively static data. Configuration can be managed via environment variables or a configuration file.
-
-### Environment Variables
-
-All cache configuration can be set via environment variables (highest priority):
+Hass-MCP keeps the answers to some reads for a fixed time (one minute for an entity
+state, thirty minutes for automations, an hour for areas) and clears them when a tool
+changes the data. It is on by default, in memory, and needs no setting.
 
 ```bash
-export HASS_MCP_CACHE_ENABLED=true
-export HASS_MCP_CACHE_BACKEND=memory
-export HASS_MCP_CACHE_DEFAULT_TTL=300
-export HASS_MCP_CACHE_MAX_SIZE=1000
+export HASS_MCP_CACHE_ENABLED=true     # false turns the cache off
+export HASS_MCP_CACHE_BACKEND=memory   # memory, redis or file
+export HASS_MCP_CACHE_MAX_SIZE=1000    # entries, memory backend only
 ```
 
-### Configuration File
+The Redis and file backends need an extra (`uv sync --extra redis` or `--extra file`);
+the published Docker images do not include them. A configuration file (JSON or YAML,
+`HASS_MCP_CACHE_CONFIG_FILE`) holds the same settings, with environment variables taking
+priority. The lifetimes of the built-in data are fixed in the code:
+`HASS_MCP_CACHE_DEFAULT_TTL` only applies to a cached function that sets none.
 
-You can also use a configuration file (JSON or YAML) for more complex setups:
+An assistant can read the cache statistics with the `get_system_data` tool
+(`data_type="cache_statistics"`); it cannot change the configuration.
 
-**JSON Example** (`cache_config.json`):
-```json
-{
-  "enabled": true,
-  "backend": "memory",
-  "default_ttl": 300,
-  "max_size": 1000,
-  "endpoints": {
-    "entities": {"ttl": 1800},
-    "automations": {"ttl": 3600},
-    "areas": {"ttl": 3600}
-  }
-}
-```
-
-**YAML Example** (`cache_config.yaml`):
-```yaml
-enabled: true
-backend: memory
-default_ttl: 300
-max_size: 1000
-endpoints:
-  entities:
-    ttl: 1800
-  automations:
-    ttl: 3600
-  areas:
-    ttl: 3600
-```
-
-**Simple Format** (integer TTL):
-```json
-{
-  "endpoints": {
-    "entities": 1800,
-    "automations": 3600
-  }
-}
-```
-
-### Per-Endpoint TTL Configuration
-
-You can configure different TTL values for different endpoints:
-
-```json
-{
-  "endpoints": {
-    "entities": {"ttl": 60},           // 1 minute for entity states
-    "entities.list": {"ttl": 1800},    // 30 minutes for entity lists
-    "automations": {"ttl": 3600},      // 1 hour for automations
-    "areas": {"ttl": 3600}             // 1 hour for areas
-  }
-}
-```
-
-### Configuration Priority
-
-Configuration is loaded in the following order (highest to lowest priority):
-
-1. **Environment Variables** - Highest priority
-2. **Configuration File** - Medium priority
-3. **Default Values** - Lowest priority
-
-### Runtime Configuration Management
-
-You can manage cache configuration at runtime using the API:
-
-- **Get configuration**: `get_cache_configuration()`
-- **Update endpoint TTL**: `update_cache_endpoint_ttl(domain, ttl, operation)`
-- **Reload configuration**: `reload_cache_config()`
-
-### Cache Backends
-
-The cache system supports multiple backends:
-
-- **`memory`**: In-memory cache (default, fastest, no persistence)
-- **`redis`**: Redis backend (distributed, persistent, requires Redis)
-- **`file`**: File-based cache (persistent, slower, no external dependencies)
-
-### Recommended TTL Values
-
-Based on data volatility:
-
-- **Very Long TTL (1 hour)**: Areas, zones, blueprints, system config, HA version
-- **Long TTL (30 minutes)**: Entities metadata, automations, scripts, scenes, devices, helpers, tags
-- **Medium TTL (5 minutes)**: Integrations, device statistics, domain summaries
-- **Short TTL (1 minute)**: Entity states, entity lists with state info
-- **No Caching**: Logbook, history, statistics, events, templates, notifications
+Every setting, the file format and each backend are described in
+[Cache Configuration](caching/configuration.md); how it works is in
+[Cache Architecture](caching/architecture.md).
 
 ## Troubleshooting Configuration
 

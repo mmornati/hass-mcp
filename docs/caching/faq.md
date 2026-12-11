@@ -1,143 +1,108 @@
 # Cache FAQ
 
-## Frequently Asked Questions
+## General Questions
 
-### General Questions
+#### Q: What does the cache do?
 
-#### Q: What is caching and why do I need it?
-
-**A:** Caching stores frequently accessed data in memory (or Redis/file) to avoid repeated API calls to Home Assistant. This significantly improves response times and reduces load on your Home Assistant instance.
-
-**Benefits:**
-- **Faster responses**: Cache hits are 50-200x faster than API calls
-- **Reduced API calls**: 60-80% reduction in API calls
-- **Better performance**: Improved overall system performance
+**A:** It keeps the answers to some Home Assistant reads (areas, automations, entity states, and others) for a fixed time. A repeated question within that time is answered without a new request to Home Assistant. How much this saves depends on how often the same data is asked for; the [statistics](user-guide.md#monitoring-cache-performance) show it for your instance.
 
 #### Q: Is caching enabled by default?
 
-**A:** Yes, caching is enabled by default. No configuration is needed to start using caching.
+**A:** Yes. The default is an in-memory cache of at most 1000 entries. Nothing has to be configured.
 
 #### Q: Can I disable caching?
 
-**A:** Yes, you can disable caching:
+**A:** Yes:
 
 ```bash
 export HASS_MCP_CACHE_ENABLED=false
 ```
 
-#### Q: Will caching break my API calls if it fails?
+#### Q: Will a cache failure break my calls?
 
-**A:** No, the cache system is designed to gracefully degrade. If cache operations fail, API calls proceed normally without caching. Cache failures never break API calls.
+**A:** No. Cache errors are caught and logged as warnings. The call then goes to Home Assistant as if there were no cache.
 
-### Configuration Questions
+## Configuration Questions
 
 #### Q: Which backend should I use?
 
-**A:** Choose based on your use case:
+**A:**
 
-- **Memory**: Development, single instance, fastest performance
-- **Redis**: Production, multiple instances, shared cache
-- **File**: Single instance, persistence needed, no Redis
+- **Memory** (default): one server process. The cache is empty after each restart.
+- **Redis**: several server processes sharing one cache, or a cache that survives restarts.
+- **File**: one server process and a cache that survives restarts, without Redis.
 
-See [Configuration Guide](configuration.md) for details.
+See the [Configuration Guide](configuration.md#backend-selection-guide).
 
-#### Q: How do I configure Redis backend?
+#### Q: How do I configure the Redis backend?
 
 **A:**
 
-1. Install Redis package: `pip install redis`
-2. Start Redis server: `docker run -d -p 6379:6379 redis:latest`
-3. Configure: `export HASS_MCP_CACHE_BACKEND=redis`
-4. Set Redis URL: `export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/0`
+1. Install the optional package: `uv sync --extra redis`
+2. Run a Redis server
+3. `export HASS_MCP_CACHE_BACKEND=redis`
+4. `export HASS_MCP_CACHE_REDIS_URL=redis://localhost:6379/1`
 
-See [Configuration Guide](configuration.md) for details.
+Without a URL, `redis://localhost:6379/0` is used. `REDIS_URL` is not read.
 
-#### Q: How do I configure file backend?
+#### Q: How do I configure the file backend?
 
 **A:**
 
-1. Install aiofiles package: `pip install aiofiles`
-2. Create cache directory: `mkdir -p .cache`
-3. Configure: `export HASS_MCP_CACHE_BACKEND=file`
-4. Set cache directory: `export HASS_MCP_CACHE_DIR=.cache`
+1. Install the optional package: `uv sync --extra file`
+2. `export HASS_MCP_CACHE_BACKEND=file`
+3. `export HASS_MCP_CACHE_DIR=/var/cache/hass-mcp` (default: `.cache` in the working directory)
 
-See [Configuration Guide](configuration.md) for details.
+The server creates the directory with mode 700.
 
 #### Q: Can I use a configuration file instead of environment variables?
 
-**A:** Yes, you can use a JSON or YAML configuration file:
+**A:** Yes, JSON or YAML. See [Configuration File](configuration.md#configuration-file) for the locations and keys. Environment variables override the file.
 
-```json
-{
-  "enabled": true,
-  "backend": "memory",
-  "default_ttl": 300
-}
-```
-
-See [Configuration Guide](configuration.md) for details.
-
-### TTL Questions
+## TTL Questions
 
 #### Q: What is TTL?
 
-**A:** TTL (Time-To-Live) is the duration in seconds that cached data remains valid. After TTL expires, the cache entry is removed and fresh data is fetched.
+**A:** Time-To-Live: the number of seconds an entry stays valid. After that, the next call reads from Home Assistant again.
 
-#### Q: How do I set TTL for specific endpoints?
-
-**A:** Use the configuration file:
-
-```json
-{
-  "endpoints": {
-    "entities": {
-      "get_state": {
-        "ttl": 60
-      }
-    }
-  }
-}
-```
-
-See [Configuration Guide](configuration.md) for details.
-
-#### Q: What are the default TTL values?
+#### Q: How long is each kind of data cached?
 
 **A:**
 
-- **Very Long (1 hour)**: Areas, zones, system config
-- **Long (30 minutes)**: Automations, scripts, scenes
-- **Medium (5 minutes)**: Integrations, statistics
-- **Short (1 minute)**: Entity states
+- **1 hour**: version, core configuration, areas, floors, labels, zones, blueprints
+- **30 minutes**: automations, scripts, scenes, devices, helpers, tags, entity lists in lean form
+- **5 minutes**: integrations, entity and device registries, dashboard list, entities of an area, device statistics
+- **1 minute**: the state of one entity, entity lists with full attributes, domain summaries
 
-See [Architecture Documentation](architecture.md) for details.
+The [User Guide](user-guide.md#what-is-cached) has the full list.
 
-### Performance Questions
+#### Q: Can I change the TTL of built-in data?
+
+**A:** Not by configuration. Each built-in function sets its TTL in code. `HASS_MCP_CACHE_DEFAULT_TTL` and the `endpoints` key of the configuration file only apply to functions decorated with `@cached` and no `ttl`, and no built-in function is written that way. To change a TTL, edit the decorator in `app/api/`.
+
+#### Q: Can an entity state be out of date?
+
+**A:** Yes, within these limits. The state of one entity (`get_entity`) is cached for 1 minute. Lean entity lists, which `search_entities` uses for keyword search, contain a `state` field and are cached for 30 minutes. For a current state, read the entity itself.
+
+## Performance Questions
 
 #### Q: What hit rate should I expect?
 
-**A:** Target hit rates:
-
-- **Static data**: >95%
-- **Stable data**: >85%
-- **Semi-dynamic data**: >70%
-- **Overall**: >75%
-
-See [Performance Guide](performance.md) for details.
+**A:** There is no reference figure. The hit rate depends on how often the same function is called with the same arguments within its TTL. A short session that asks many different questions has a low hit rate, and that is normal. The health block reports a warning under 50 %.
 
 #### Q: How much memory does caching use?
 
-**A:**
+**A:** The memory backend limits the number of entries (`HASS_MCP_CACHE_MAX_SIZE`, default 1000), not their size. An entry holds a whole function result: a full entity list is one entry and can be large on an instance with many entities.
 
-- **Per entry**: ~1-5 KB
-- **1000 entries**: ~1-5 MB
-- **10,000 entries**: ~10-50 MB
+#### Q: How do I monitor the cache?
 
-See [Performance Guide](performance.md) for details.
+**A:** From an MCP client:
 
-#### Q: How do I monitor cache performance?
+```
+get_system_data(data_type="cache_statistics")
+```
 
-**A:** Use the cache statistics API:
+From Python in the server process:
 
 ```python
 from app.api.system import get_cache_statistics
@@ -146,204 +111,119 @@ stats = await get_cache_statistics()
 print(f"Hit rate: {stats['statistics']['hit_rate']:.2%}")
 ```
 
-See [User Guide](user-guide.md) for details.
+## Invalidation Questions
 
-### Invalidation Questions
+#### Q: When is the cache invalidated?
 
-#### Q: When is cache invalidated?
+**A:** When a change is made through Hass-MCP:
 
-**A:** Cache is automatically invalidated when data is modified:
+- **Entity states**: after `entity_action` or a service call whose data contains `entity_id`
+- **Automations, scenes, scripts**: after create, update or delete
+- **Areas, floors, labels, zones, tags, helpers, dashboards**: after their write operations
+- **Registries and integrations**: after their write operations
 
-- **Entity states**: When performing entity actions or calling services
-- **Automations**: When creating, updating, or deleting automations
-- **Areas**: When creating, updating, or deleting areas
-- **And more**: See [Architecture Documentation](architecture.md) for details
+See [What Clears the Cache](user-guide.md#what-clears-the-cache).
 
-#### Q: How do I manually invalidate cache?
+#### Q: What about changes made in the Home Assistant UI?
 
-**A:** Use the cache manager:
+**A:** Hass-MCP does not see them. The cached answer stays until its TTL ends.
+
+#### Q: Can I clear the cache from the MCP client?
+
+**A:** No. There is no tool for it. Restart the server (memory backend), delete the cache directory content (file backend) or flush the cache database (Redis backend). From Python in the server process:
 
 ```python
 from app.core.cache.manager import get_cache_manager
 
 manager = await get_cache_manager()
-await manager.invalidate("entities:*")
+await manager.invalidate("entities:*")   # one kind of data
+await manager.clear()                    # everything
 ```
-
-See [User Guide](user-guide.md) for details.
 
 #### Q: What are invalidation patterns?
 
-**A:** Invalidation patterns use wildcards to match cache keys:
+**A:** A key prefix followed by `*`:
 
-- `entities:*` - Invalidates all entity caches
-- `entities:state:*` - Invalidates all entity state caches
-- `entities:state:id=light.living_room*` - Invalidates specific entity state
+- `entities:*`: every entity entry
+- `entities:state:*`: the cached state of every single entity
+- `automations:*`: every automation entry
 
-See [Architecture Documentation](architecture.md) for details.
+## Troubleshooting Questions
 
-### Troubleshooting Questions
-
-#### Q: Cache is not working. What should I check?
+#### Q: The cache does not seem to work. What should I check?
 
 **A:**
 
-1. Check if caching is enabled: `echo $HASS_MCP_CACHE_ENABLED`
-2. Verify backend is initialized
-3. Check logs for cache errors
-4. Verify cache directory is writable (file backend)
+1. `cache_enabled` in the cache statistics
+2. The server log at start, for a warning about the backend
+3. Whether the same call is really repeated with the same arguments within the TTL
 
-See [Troubleshooting Guide](troubleshooting.md) for details.
+See the [Troubleshooting Guide](troubleshooting.md).
 
-#### Q: I'm seeing stale data. How do I fix it?
+#### Q: I see stale data. What can I do?
 
-**A:**
+**A:** Find the TTL of that data in the [User Guide](user-guide.md#what-is-cached). If the change was made outside Hass-MCP, wait for the TTL or clear the cache. If stale data is not acceptable for your use, disable the cache.
 
-1. Reduce TTL values
-2. Verify cache invalidation is working
-3. Clear cache manually
-4. Check invalidation patterns
+#### Q: The Redis connection fails. What happens?
 
-See [Troubleshooting Guide](troubleshooting.md) for details.
+**A:** If the `redis` package is missing, the server uses the memory backend. If the package is installed but the server cannot be reached, the Redis backend stays selected, each lookup logs a warning, and every call goes to Home Assistant. Check the URL and `redis-cli ping`.
 
-#### Q: My hit rate is low. How do I improve it?
+## Development Questions
+
+#### Q: How do I add caching to a new function?
 
 **A:**
-
-1. Increase TTL values for stable data
-2. Reduce cache invalidation frequency
-3. Optimize cache keys
-4. Review cache invalidation patterns
-
-See [Troubleshooting Guide](troubleshooting.md) for details.
-
-#### Q: Redis connection is failing. What should I do?
-
-**A:**
-
-1. Check Redis URL: `echo $HASS_MCP_CACHE_REDIS_URL`
-2. Verify Redis is running: `redis-cli ping`
-3. Check network connectivity
-4. Verify Redis authentication
-
-See [Troubleshooting Guide](troubleshooting.md) for details.
-
-### Development Questions
-
-#### Q: How do I add caching to a new endpoint?
-
-**A:** Add the `@cached` decorator:
 
 ```python
 from app.core.cache.decorator import cached
 from app.core.cache.ttl import TTL_LONG
 
-@cached(ttl=TTL_LONG)
-async def get_data():
+@cached(ttl=TTL_LONG, key_prefix="my_domain")
+async def get_items():
     ...
 ```
 
-See [Developer Guide](developer-guide.md) for details.
+#### Q: How do I invalidate on a write?
 
-#### Q: How do I invalidate cache on mutations?
-
-**A:** Add the `@invalidate_cache` decorator:
+**A:**
 
 ```python
 from app.core.cache.decorator import invalidate_cache
 
-@invalidate_cache(pattern="data:*")
-async def create_data(config: dict):
+@invalidate_cache(pattern="my_domain:*")
+async def create_item(config: dict):
     ...
 ```
 
-See [Developer Guide](developer-guide.md) for details.
+See the [Developer Guide](developer-guide.md) for both, and for testing.
 
-#### Q: How do I test cache behavior?
+## Backend Questions
 
-**A:** Test cache hit/miss behavior:
+#### Q: Can I use several backends at once?
 
-```python
-import pytest
-from app.core.cache.manager import get_cache_manager
+**A:** No. One backend is active. Switching is described in the [Migration Guide](migration.md).
 
-@pytest.mark.asyncio
-async def test_cache():
-    manager = await get_cache_manager()
-    await manager.clear()
+#### Q: What happens if the file backend cannot start?
 
-    # First call: Cache miss
-    result1 = await get_data()
-    assert manager.get_statistics()["misses"] == 1
+**A:** If `aiofiles` is missing or the directory cannot be created, the server logs a warning and uses the memory backend.
 
-    # Second call: Cache hit
-    result2 = await get_data()
-    assert manager.get_statistics()["hits"] == 1
-```
+#### Q: Can several server processes share a cache?
 
-See [Developer Guide](developer-guide.md) for details.
+**A:** Yes, with the Redis backend. The memory backend belongs to one process. The hit and miss counters are always per process.
 
-### Backend Questions
+## Data and Security Questions
 
-#### Q: Can I use multiple backends at once?
+#### Q: What is not cached?
 
-**A:** No, only one backend can be active at a time. However, you can migrate between backends.
+**A:** Everything that has no `@cached` decorator, including logbook, history, statistics, traces, error and system logs, the system overview, dashboard configuration, calendars, to-do lists, backups and updates.
 
-See [Migration Guide](migration.md) for details.
+#### Q: Does the cache contain secrets?
 
-#### Q: What happens if Redis is unavailable?
+**A:** It contains what Home Assistant returned, before [redaction](../security.md). Redaction is applied when a tool result leaves the server. With the file or Redis backend, protect the directory or the database. The file directory is created with mode 700.
 
-**A:** The system automatically falls back to memory backend with a warning. API calls continue normally.
+#### Q: Does read-only mode change caching?
 
-#### Q: What happens if file backend fails?
-
-**A:** The system automatically falls back to memory backend with a warning. API calls continue normally.
-
-#### Q: Can I share cache between multiple instances?
-
-**A:** Yes, with Redis backend. Memory and file backends are per-instance.
-
-### Data Questions
-
-#### Q: What data is cached?
-
-**A:** See [User Guide](user-guide.md) for a complete list. Generally:
-
-- **Cached**: Entity metadata, automations, scripts, scenes, areas, zones, system config
-- **Not cached**: Logbook, history, statistics, events, execution logs
-
-#### Q: What data is not cached?
-
-**A:** Highly dynamic, time-sensitive data is not cached:
-
-- Logbook entries
-- Entity history
-- Statistics calculations
-- Events
-- Automation execution logs
-- Error logs
-
-See [User Guide](user-guide.md) for details.
-
-#### Q: How long is data cached?
-
-**A:** Depends on the data type:
-
-- **Very stable data**: 1 hour
-- **Stable data**: 30 minutes
-- **Moderately stable data**: 5 minutes
-- **Semi-dynamic data**: 1 minute
-
-See [Architecture Documentation](architecture.md) for details.
-
-## Getting Help
-
-If you have questions not covered in this FAQ:
-
-1. **Check documentation**: See [Architecture](architecture.md), [Configuration](configuration.md), [User Guide](user-guide.md)
-2. **Review examples**: See [Examples](examples.md)
-3. **Troubleshooting**: See [Troubleshooting Guide](troubleshooting.md)
-4. **GitHub Issues**: Create an issue on GitHub
+**A:** No. Reads are cached the same way. Since write tools are not available in [read-only mode](../read-only.md), entries only end with their TTL.
 
 ## Additional Resources
 

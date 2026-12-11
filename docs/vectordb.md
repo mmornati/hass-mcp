@@ -11,7 +11,7 @@ Hass-MCP includes a comprehensive vector database infrastructure for semantic se
 
 The Vector DB infrastructure provides:
 
-- **Multiple Backend Support**: Chroma, Qdrant, Weaviate, Pinecone
+- **A backend interface**: Chroma is implemented; Qdrant, Weaviate and Pinecone are placeholders
 - **Multiple Embedding Models**: sentence-transformers, OpenAI, Cohere
 - **Unified Interface**: Single API for all vector operations
 - **Graceful Degradation**: Fallback to keyword search if vector DB unavailable
@@ -360,33 +360,18 @@ results = await manager.search_vectors(
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    search["Entity search<br/>search_home"] --> lexical["Word index<br/>always available"]
+    search --> index["Entity index<br/>built in the background, kept in step with the home graph"]
+    index --> manager["VectorDBManager<br/>connection, embedding model, vector operations"]
+    manager --> model["Embedding model<br/>sentence-transformers (local), OpenAI or Cohere"]
+    manager --> backend["Backend interface<br/>VectorDBBackend"]
+    backend --> chroma[("Chroma<br/>local files")]
 ```
-┌─────────────────────────────────────────┐
-│         MCP Server / API Layer          │
-│  ┌───────────────────────────────────┐ │
-│  │    Semantic Search Function        │ │
-│  │    - Query embedding               │ │
-│  │    - Vector search                 │ │
-│  │    - Result ranking                 │ │
-│  └───────────────────────────────────┘ │
-│                  │                       │
-│                  ▼                       │
-│  ┌───────────────────────────────────┐ │
-│  │       VectorDBManager               │ │
-│  │  - Connection management           │ │
-│  │  - Embedding model                 │ │
-│  │  - Vector operations               │ │
-│  └───────────────────────────────────┘ │
-│                  │                       │
-│                  ▼                       │
-│  ┌───────────────────────────────────┐ │
-│  │       Vector DB Backend            │ │
-│  │  - Chroma / Qdrant / Weaviate      │ │
-│  │  - Vector storage                  │ │
-│  │  - Similarity search               │ │
-│  └───────────────────────────────────┘ │
-└─────────────────────────────────────────┘
-```
+
+Chroma is the only backend implemented. The configuration accepts `qdrant`, `weaviate`
+and `pinecone` as backend names, but selecting one raises `NotImplementedError`.
 
 ## Error Handling
 

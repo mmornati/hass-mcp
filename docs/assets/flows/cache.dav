@@ -1,0 +1,80 @@
+dav 1
+title "Hass-MCP: a cached read, and a write that clears it"
+
+// What the @cached and @invalidate_cache decorators do around an API function.
+// Every entity and value is invented. Export: make diagrams
+
+node tool "Tool" [icon: api, sub: "get_entity, entity_action"]
+
+group layer "API layer" [color: blue] {
+  node read "get_entity_state" [icon: function, sub: "@cached, 1 minute"]
+  node write "call_service" [icon: function, sub: "@invalidate_cache"]
+}
+
+group caching "Cache" [color: purple] {
+  node manager "Cache manager" [icon: logic, sub: "keys, TTL, statistics"]
+  node backend "Backend" [icon: cache, sub: "memory, Redis or file"]
+}
+
+node ha "Home Assistant" [icon: server, sub: "REST API"]
+
+tool <-> read : "Read"
+tool <-> write : "Write"
+read <-> manager : "get / set"
+write --> manager : "invalidate"
+manager <-> backend : "Entries"
+read <-> ha : "GET"
+write <-> ha : "POST"
+
+step "First read: a miss" {
+  desc "Nothing is stored for this entity yet, so the function runs and asks Home Assistant."
+  state backend [badge: "MISS", color: orange]
+  animate tool --> read : "light.living_room" [desc: "The decorator builds a key from the prefix and the arguments"]
+  animate read <-> manager : "get entities:state:…" [color: orange, desc: "No entry under this key"]
+  animate read <-> ha : "GET /api/states/…" [desc: "The real request, timed for the statistics"] {
+    code json "Answer" ```
+      {"entity_id": "light.living_room",
+       "state": "on"}
+    ```
+  }
+}
+
+step "The answer is stored" {
+  desc "The result is kept with a time to live. An error, or a state of unknown or unavailable, is not stored."
+  state backend [badge: "STORED 60 s", color: green]
+  animate read --> manager : "set, ttl 60" [desc: "The TTL comes from the decorator, else from the endpoint settings, else the default"]
+  animate manager --> backend : "Entry" [desc: "The backend holds the value until it expires"]
+  animate read --> tool : "on" [color: green, desc: "The caller gets the fresh answer"]
+}
+
+step "Same read within the minute: a hit" {
+  desc "The stored value is returned. Home Assistant is not asked."
+  state backend [badge: "HIT", color: green]
+  animate tool --> read : "light.living_room" [desc: "Same function, same arguments, same key"]
+  animate read <-> manager : "get entities:state:…" [color: green, desc: "Found and not expired"]
+  animate manager <-> backend : "Entry" [color: green, desc: "Read from the backend, and counted as a hit"]
+  animate read --> tool : "on" [color: green, desc: "Answered from the cache"]
+}
+
+step "A write clears what it changed" {
+  desc "The service call is sent first. When it names an entity, the cached entity states are removed."
+  state backend [badge: "CLEARED", color: orange]
+  animate tool --> write : "light.turn_off" [desc: "The light is switched off"]
+  animate write <-> ha : "POST /api/services/…" [desc: "The write goes to Home Assistant before anything is cleared"] {
+    code json "Body" ```
+      {"entity_id": "light.living_room"}
+    ```
+  }
+  animate write --> manager : "entities:state:*" [color: orange, desc: "Every key that matches the pattern is removed"]
+  animate manager --> backend : "Delete" [color: orange, desc: "The next read of the light will be a miss, and will see off"]
+  animate write --> tool : "Done" [desc: "The result of the service call"]
+}
+
+step "If the cache fails" {
+  desc "A cache error is logged and the function runs as if nothing were stored. A read never fails because of the cache."
+  state backend [badge: "ERROR", color: red]
+  animate tool --> read : "light.living_room" [desc: "A read while the backend is unreachable"]
+  animate read <-> manager : "get" [color: red, desc: "The lookup raises: a warning is logged"]
+  animate read <-> ha : "GET /api/states/…" [desc: "The request is sent as on a miss"]
+  animate read --> tool : "off" [color: green, desc: "The caller still gets its answer"]
+}

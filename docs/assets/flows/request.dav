@@ -1,0 +1,102 @@
+dav 1
+title "Hass-MCP: what happens to a tool call"
+
+// From the assistant's question to Home Assistant and back. Every home, entity and value is invented.
+// Export: make diagrams
+
+group machine "Your machine" [color: gray] {
+  node assistant "MCP client" [icon: chat, sub: "Claude, Cursor"]
+}
+
+group server "Hass-MCP" [color: blue] {
+  node tools "Tools" [icon: api, sub: "each one reads or writes"]
+  node logic "API layer" [icon: logic, sub: "one module per domain"]
+  node cache "Cache" [icon: cache, sub: "memory, Redis or file"]
+  node guard "Request guards" [icon: firewall, sub: "known paths, read-only"]
+  node redact "Redaction" [icon: auth, sub: "credentials removed"]
+}
+
+group ha "Home Assistant" [color: teal] {
+  node rest "REST API" [icon: server, sub: "states, services, config"]
+  node ws "WebSocket API" [icon: hub, sub: "registries, traces"]
+}
+
+assistant <-> tools : "MCP"
+tools <-> logic : "Calls"
+logic <-> cache : "Lookup"
+logic <-> guard : "Requests"
+guard <-> rest : "HTTPS"
+guard <-> ws : "WebSocket"
+logic --> redact : "Result"
+redact --> tools : "Clean result"
+
+step "A question becomes a tool call" {
+  desc "The assistant picks a tool. The tool is a thin wrapper: the API layer knows how to ask Home Assistant."
+  animate assistant --> tools : "get_traces" [icon: chat, desc: "Why did the hallway light stay off last night?"] {
+    code json "Tool call" ```
+      {"item_id": "automation.hallway_motion_light"}
+    ```
+  }
+  animate tools --> logic : "Recent runs" [desc: "The tool hands over to the module that knows traces"]
+  animate logic --> guard : "trace/list" [desc: "Traces have no REST endpoint, so this is a WebSocket command"]
+}
+
+step "Checked before it leaves" {
+  desc "Every HTTP request and WebSocket command passes the guards. In read-only mode only known reads get through."
+  state guard [badge: "ALLOWED", color: green]
+  animate guard <-> ws : "trace/list" [desc: "A known read: it is sent, and the last runs come back"] {
+    code json "Answer" ```
+      [{"run_id": "a1f3", "state": "stopped",
+        "script_execution": "failed_conditions"}]
+    ```
+  }
+  animate guard --> logic : "3 runs" [desc: "The module shapes the answer for the model"]
+}
+
+step "Credentials removed on the way back" {
+  desc "Whatever a tool returns goes through redaction before the model reads it."
+  state guard [badge: "", color: none]
+  animate logic --> redact : "Result" [desc: "Values under credential names, and tokens recognisable in text, are replaced"] {
+    code json "After redaction" ```
+      {"entity_id": "camera.front_door",
+       "access_token": "<redacted>"}
+    ```
+  }
+  animate redact --> tools : "Clean result" [desc: "The same filter runs on the server's log lines"]
+  animate tools --> assistant : "Answer" [color: green, desc: "The last run stopped on its second condition"]
+}
+
+step "Another question: a read asked twice" {
+  desc "Lists and configurations that change rarely are kept for a while. The second question does not reach Home Assistant."
+  state cache [badge: "HIT", color: green]
+  animate assistant --> tools : "list_items" [icon: chat, desc: "Show me my automations, asked a second time"]
+  animate tools --> logic : "automation" [desc: "Same module, same arguments, same cache key"]
+  animate logic <-> cache : "automations" [color: green, desc: "Found and not expired: returned as it is"]
+  animate logic --> redact : "Result" [desc: "A cached result is redacted like any other"]
+  animate redact --> tools : "Clean result" [desc: "Then back through the tool"]
+  animate tools --> assistant : "Answer" [color: green, desc: "No request was sent to Home Assistant"]
+}
+
+step "Read-only mode: a write is asked" {
+  desc "With HASS_MCP_READ_ONLY=true the write tools are not even listed. A tool that does both refuses its write actions."
+  state cache [badge: "", color: none]
+  state tools [badge: "READ-ONLY", color: orange]
+  animate assistant --> tools : "manage_events fire" [icon: chat, color: orange, desc: "Reading events is allowed. Firing one is a write."]
+  animate tools --> assistant : "Refused" [color: red, desc: "The answer says the operation would change Home Assistant and was not sent"]
+}
+
+step "Any mode: a crafted identifier" {
+  desc "An entity ID written to reach another endpoint is refused before any request is built."
+  state tools [badge: "", color: none]
+  state guard [badge: "REFUSED", color: red]
+  animate assistant --> tools : "get_entity" [icon: chat, color: orange, desc: "The ID tries to climb to a diagnostics download"] {
+    code json "Tool call" ```
+      {"entity_id": "x/../../diagnostics/config_entry/1"}
+    ```
+  }
+  animate tools --> logic : "State of x/../.." [color: orange, desc: "The module builds the path from the ID"]
+  animate logic --> guard : "GET /api/states/x/../.." [color: orange, desc: "The path contains '..': it could change where the request goes"]
+  animate guard --> logic : "Refused" [color: red, desc: "Nothing is sent to Home Assistant"]
+  animate logic --> tools : "Error" [color: red, desc: "The tool reports the refusal"]
+  animate tools --> assistant : "Refused" [color: red, desc: "The model is told the request was not one this server sends"]
+}

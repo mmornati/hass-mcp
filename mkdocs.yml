@@ -47,7 +47,7 @@ markdown_extensions:
       custom_fences:
         - name: mermaid
           class: mermaid
-          # format: !!python/name:pymdownx.superfences.fence_code_format
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - admonition
   - pymdownx.details
   - pymdownx.tasklist:
@@ -65,6 +65,7 @@ nav:
     - Configuration: configuration.md
     - Read-Only Mode: read-only.md
     - Protecting Secrets: security.md
+    - How It Works: architecture.md
   - Tools:
     - Tool Reference: tools.md
     - Entities: entities.md

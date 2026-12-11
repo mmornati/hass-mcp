@@ -23,6 +23,15 @@ get_history(entity_id, start_time="24h", end_time=None, source="auto",
 - `period`: `5minute`, `hour`, `day`, `week`, `month` for statistics; a duration such as
   `1h`, `1d`, `1w` for metrics. Chosen automatically when omitted.
 
+```mermaid
+flowchart TD
+    ask(["get_history, source=auto"]) --> span{"Range within<br/>the last 10 days?"}
+    span -- yes --> history[("history<br/>every state change")]
+    span -- no --> vm{"VictoriaMetrics configured<br/>and has the entity?"}
+    vm -- yes --> metrics[("metrics<br/>VictoriaMetrics")]
+    vm -- no --> stats[("statistics<br/>recorder long-term data")]
+```
+
 Every answer has a `source` key saying where the data came from.
 
 **Examples**

@@ -240,3 +240,14 @@
 
 /* Tool names in the first column of reference tables stay on one line. */
 .md-typeset td:first-child code { white-space: nowrap; }
+
+/* Animated flow diagrams in the documentation pages (docs/assets/flows) */
+.md-typeset img.flow {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 1.2em 0;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  background: #fff;
+}

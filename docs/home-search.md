@@ -15,9 +15,18 @@ their device.
 
 Hass-MCP joins the floor, area, device, entity and label registries into one graph:
 
+```mermaid
+flowchart LR
+    floor["Floor<br/>Etage"] --> area["Area<br/>Chambre Gaia"]
+    area --> device["Device<br/>Thermostat, Netatmo"]
+    device --> entity["Entity<br/>sensor.chambre_gaia_temperature"]
+    area -. "the few entities with an area of their own" .-> entity
+    label(["Labels"]) -.-> entity
+    alias(["Aliases"]) -.-> area
+    alias -.-> entity
 ```
-floor -> area -> device -> entity      (plus labels and aliases)
-```
+
+The names in the figure are an illustration.
 
 Every entity then has its full context: name, domain, device class, unit, area, floor,
 device, manufacturer, model, labels and aliases. The graph is read once and kept for
@@ -50,6 +59,21 @@ accents.
 search_entities(query="lumière du salon", search_mode="hybrid")
 search_entities(query="temperature", search_mode="hybrid", area_id="Chambre Gaia")
 search_entities(query="volets", search_mode="hybrid", floor="Etage", state="open")
+```
+
+```mermaid
+flowchart TD
+    q(["lumière du salon"]) --> mode{search_mode}
+    mode -- keyword --> sub["Substring match on IDs and names"]
+    mode -- "hybrid, semantic" --> hg[("Home graph")]
+    hg --> words["Word search<br/>names, areas, floors, devices, kinds"]
+    hg --> ready{"Vector index<br/>installed and built?"}
+    ready -- yes --> vectors["Search by meaning"]
+    ready -- "no: words only" --> merge
+    words --> merge["Merge and rank"]
+    vectors --> merge
+    merge --> out(["Results with area, floor, device, state, score<br/>engine: words, words+vectors or vectors"])
+    sub --> out
 ```
 
 Each result carries the entity's area, floor, device and current state, a score between

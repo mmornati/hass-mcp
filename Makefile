@@ -1,4 +1,4 @@
-.PHONY: help install install-dev test test-cov lint format type-check security check all clean setup env-check
+.PHONY: help install install-dev test test-cov lint format type-check security check all clean setup env-check diagrams diagrams-check
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -75,6 +75,16 @@ pre-commit: ## Run pre-commit hooks on all files
 
 pre-commit-staged: ## Run pre-commit hooks on staged files
 	uv run pre-commit run
+
+DAV = npx --yes dynamic-architect-viewer-cli@1.5.4
+
+diagrams: ## Export the animated flow diagrams (docs/assets/flows/*.dav) as SVG and HTML
+	$(DAV) export --camera whole docs/assets/flows/*.dav
+	$(DAV) export --format html docs/assets/flows/*.dav
+
+diagrams-check: ## Check that the exported flow diagrams match their sources
+	$(DAV) export --check --camera whole docs/assets/flows/*.dav
+	$(DAV) export --check --format html docs/assets/flows/*.dav
 
 clean: ## Clean up generated files
 	rm -rf .pytest_cache
