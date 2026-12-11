@@ -2,7 +2,7 @@
 
 ## Overview
 
-Hass-MCP caches the results of some read functions in its API layer so that repeated questions do not hit Home Assistant every time. Each cached function has a fixed lifetime (TTL). Write functions clear the related entries. If the cache fails, the call goes to Home Assistant as if there were no cache.
+Hass-MCP caches the results of some read functions in its API layer so that repeated questions do not hit Home Assistant every time. Each cached function has a lifetime (TTL). Write functions clear the related entries. If the cache fails, the call goes to Home Assistant as if there were no cache.
 
 The cache sits at function level, in `app/api/`. The HTTP client and the WebSocket client do not cache anything themselves.
 
@@ -43,7 +43,7 @@ flowchart TD
 
 `CacheManager` (in `app/core/cache/manager.py`) is a single shared object. It:
 
-- creates the backend on first use, and falls back to the memory backend if the configured one cannot be created;
+- creates the backend on first use, and falls back to the memory backend if the configured one cannot be created or, for Redis, cannot be reached;
 - exposes `get`, `set`, `delete`, `invalidate`, `clear`, `keys` and `cleanup_expired`;
 - counts hits and misses;
 - catches every backend error, logs it as a warning, and returns a default value.
@@ -61,7 +61,7 @@ One backend is active at a time. It is chosen with `HASS_MCP_CACHE_BACKEND`.
 - **Storage**: a Redis database
 - **Persistence**: survives a server restart
 - **Requires**: the `redis` Python package (extra `redis`) and a Redis server
-- **Note**: keys are written without a namespace, and clearing the cache runs `FLUSHDB`. Give the cache its own Redis database number.
+- **Keys**: every key is stored under the prefix `hass-mcp:`. Listing, counting and clearing the cache only touch those keys, so the Redis database can hold other data.
 
 #### File Backend (Optional)
 - **Storage**: files under `HASS_MCP_CACHE_DIR`, one sub-directory per key prefix, two files per entry (the value and a `.meta.json` file with the key and the expiry time)
@@ -102,10 +102,18 @@ The presets are defined in `app/core/cache/ttl.py`:
 | TTL Preset | Duration | Used for |
 |------------|----------|----------|
 | `TTL_VERY_LONG` | 3600 s (1 hour) | Home Assistant version, core configuration, component list, areas, floors, labels, zones, blueprints |
-| `TTL_LONG` | 1800 s (30 minutes) | Automations, scripts, scenes, devices, helpers, tags, entity lists in lean form |
+| `TTL_LONG` | 1800 s (30 minutes) | Automations, scripts, scenes, devices, helpers, tags |
 | `TTL_MEDIUM` | 300 s (5 minutes) | Integrations, device statistics, entities of an area, entity registry, device registry, dashboard list |
-| `TTL_SHORT` | 60 s (1 minute) | State of one entity, entity lists with full attributes or chosen fields, domain summaries |
-| `TTL_DISABLED` | 0 | Defined, but not used by any function. Data that must not be cached has no `@cached` decorator. |
+| `TTL_SHORT` | 60 s (1 minute) | State of one entity, entity lists, domain summaries |
+| `TTL_DISABLED` | 0 | Not used by any built-in function: data that must not be cached has no `@cached` decorator. Given to `@cached`, it means "do not store". |
+
+The TTL of a result is chosen in this order:
+
+1. the TTL set for the endpoint in the [configuration](configuration.md#per-endpoint-ttl-endpoints);
+2. the `ttl` of the `@cached` decorator, which is the preset in the table above for the built-in functions;
+3. `HASS_MCP_CACHE_DEFAULT_TTL`.
+
+A TTL of 0 or less, from any of the three, means the result is returned and not stored.
 
 The [User Guide](user-guide.md#what-is-cached) lists every cached function.
 
@@ -115,21 +123,41 @@ Write functions carry `@invalidate_cache`. After the function returns, the decor
 
 ### 1. Pattern-Based Invalidation
 
-Every pattern used in the code is a key prefix followed by `*`:
+Every pattern used in the code is the start of a key followed by `*`:
 
 - `automations:*`: all automation entries
-- `entities:state:*`: the cached state of every single entity
+- `entities:*`: single entity states, entity lists and domain summaries
+- `areas:get_area_entities:*`: the entities of each area
 - `registry:*`: the entity registry and device registry lists
 
 The memory and file backends understand `prefix*`, `*suffix` and `*middle*`. The Redis backend passes the pattern to `SCAN`, so Redis glob syntax applies.
 
 ### 2. Hierarchical Invalidation
 
-Before matching, the manager expands a pattern with the child patterns listed in `InvalidationStrategy.HIERARCHY` (in `app/core/cache/invalidation.py`). The child patterns in that table (`entities:list:*`, `automations:config:*`, and so on) do not match the keys that `@cached` produces today. The prefix pattern itself does the work.
+A prefix pattern already covers everything cached under its prefix. `InvalidationStrategy.HIERARCHY` (in `app/core/cache/invalidation.py`) adds the prefixes that are built from the same data. Before matching, the manager expands a pattern with them:
+
+| Pattern | Also cleared |
+|---------|--------------|
+| `registry:*` | `devices:*`, `areas:*` |
+| `areas:*` | `devices:*` |
+| `integrations:*` | `devices:*`, `registry:*`, `entities:*`, and through `registry:*` also `areas:*` |
+
+Only these exact patterns are widened. A narrower one, such as `entities:state:*` or `areas:get_area_entities:*`, clears what it matches and nothing more.
 
 ### 3. Invalidation Chains
 
-`@invalidate_cache(chain="...")` reads a named list of patterns from `InvalidationStrategy.INVALIDATION_CHAINS`. No function in the code base uses a chain, and the chain patterns are written for the same key layout as the hierarchy table, so they do not match current keys. Use prefix patterns.
+`@invalidate_cache(chain="...")` reads a named list of patterns from `InvalidationStrategy.INVALIDATION_CHAINS`:
+
+| Chain | Patterns |
+|-------|----------|
+| `entity_update`, `entity_action` | `entities:*`, `areas:get_area_entities:*` |
+| `automation_create`, `automation_update`, `automation_delete` | `automations:*` |
+| `area_update` | `areas:*` |
+| `scene_create`, `scene_update` | `scenes:*` |
+| `device_update` | `devices:*`, `registry:*` |
+| `blueprint_import` | `blueprints:*` |
+
+Three functions use a chain: `call_service` and the `entity_action` tool use `entity_action`, and `import_blueprint` uses `blueprint_import`. The other write functions give their prefix pattern directly.
 
 ### 4. Template-Based Invalidation
 
@@ -137,11 +165,11 @@ A pattern can contain `{entity_id}`, `{domain}`, `{automation_id}`, `{scene_id}`
 
 ### 5. Conditional Invalidation
 
-`condition` receives `(args, kwargs, result)` and returns whether to invalidate. `app/api/services.py` uses it: a service call clears entity states only when its data contains `entity_id`.
+`condition` receives `(args, kwargs, result)` and returns whether to invalidate. `app/api/services.py` uses it: a service call clears the entity entries unless it returned an error. A service can change states without naming an entity (it can target an area, a device or a label, or be a scene or a script), so every call that went through clears them.
 
 ```python
 @invalidate_cache(
-    pattern="entities:state:*",
+    chain="entity_action",
     condition=should_invalidate_entity_cache,
 )
 async def call_service(domain, service, data=None, return_response=False):
@@ -151,14 +179,15 @@ async def call_service(domain, service, data=None, return_response=False):
 ### What invalidation does not cover
 
 - Changes made outside this server (in the Home Assistant UI, by an automation, by another client) do not clear anything. The entry stays until its TTL ends.
-- A service call clears single-entity states only. Entity lists and domain summaries keep their entries until the TTL ends.
-- Nothing clears the `devices:*`, `blueprints:*` and `system:*` entries. They end with their TTL.
+- Nothing clears the `system:*` entries (version, core configuration, components). They end with their TTL.
+- No device function invalidates anything itself. The `devices:*` entries are cleared by registry, area and integration writes.
 
 ## Graceful Degradation
 
 - A backend error during `get`, `set`, `delete` or `invalidate` is logged as a warning. The call continues without the cache.
 - If the configured backend cannot be created (package missing, cache directory not writable, unknown backend name), the memory backend is used and a warning is logged.
-- If the Redis server cannot be reached, the Redis backend stays selected. Every lookup is then a miss with a warning in the log, and every call goes to Home Assistant.
+- If the Redis server cannot be reached when the cache is first used, the memory backend is used and one warning is logged (`Redis cache backend unavailable (...). Falling back to memory backend.`). The server does not try Redis again until it is restarted.
+- If the Redis server goes away later, the Redis backend stays selected. Every lookup is then a miss with a warning in the log, and every call goes to Home Assistant.
 - With `HASS_MCP_CACHE_ENABLED=false`, every cache operation does nothing.
 
 ## Interaction with Other Features
@@ -173,7 +202,7 @@ async def call_service(domain, service, data=None, return_response=False):
 
 - totals: hits, misses, sets, deletes, invalidations, hit rate, uptime;
 - per function (named `module:function`, for example `entities:get_entities`): hits, misses, hit rate, average time of the real call, average time of a cache read;
-- a health block: backend available, size against the limit, a warning when the cache is over 90 % full or the hit rate is under 50 %.
+- a health block: backend available, size against the limit for the memory backend, `warning` when the cache is 90 % full, `critical` at 95 %, and `warning` when the hit rate is under 50 % after at least 20 lookups.
 
 An MCP client reads them with `get_system_data(data_type="cache_statistics")`.
 
@@ -195,7 +224,7 @@ flowchart TD
     look -- "yes: hit" --> ret(["Return the stored value"])
     look -- "no: miss" --> run["Run the function<br/>it asks Home Assistant"]
     look -. "cache error: logged" .-> run
-    run --> ok{"An error result,<br/>or the condition says no?"}
+    run --> ok{"An error result,<br/>the condition says no,<br/>or a TTL of 0 or less?"}
     ok -- yes --> fresh(["Return the result, store nothing"])
     ok -- no --> store["Store the result with its TTL"]
     store --> fresh2(["Return the result"])
@@ -232,5 +261,5 @@ If the write function raises an exception, nothing is invalidated.
 
 1. **Transparency**: callers of an API function do not know whether the answer came from the cache.
 2. **Reliability**: a cache failure never makes an API call fail.
-3. **Fixed lifetimes**: each function has one TTL, chosen from how often the data changes.
+3. **One lifetime per function**: each function has one TTL, chosen from how often the data changes. The configuration can replace it.
 4. **Observability**: hit, miss and timing counters are available through one tool call.

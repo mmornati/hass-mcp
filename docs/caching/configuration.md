@@ -18,8 +18,8 @@ The configuration is read once, the first time the cache is used. Restart the se
 |----------|---------|---------|
 | `HASS_MCP_CACHE_ENABLED` | `true` | `true`, `1` or `yes` (any case) enables the cache. Any other value disables it. |
 | `HASS_MCP_CACHE_BACKEND` | `memory` | `memory`, `redis` or `file`. An unknown value falls back to `memory` with a warning. |
-| `HASS_MCP_CACHE_DEFAULT_TTL` | `300` | TTL in seconds for a `@cached` function that sets no TTL. Must be an integer. See the note below. |
-| `HASS_MCP_CACHE_MAX_SIZE` | `1000` | Maximum number of entries in the memory backend. Must be an integer. Not used by the Redis and file backends. |
+| `HASS_MCP_CACHE_DEFAULT_TTL` | `300` | TTL in seconds for a `@cached` function that sets no TTL. A value that is not an integer is ignored and `300` is used. See the note below. |
+| `HASS_MCP_CACHE_MAX_SIZE` | `1000` | Maximum number of entries in the memory backend. A value that is not an integer is ignored and `1000` is used. Not used by the Redis and file backends. |
 | `HASS_MCP_CACHE_REDIS_URL` | not set | Redis URL. If the backend is `redis` and no URL is set, `redis://localhost:6379/0` is used. |
 | `HASS_MCP_CACHE_DIR` | `.cache` | Directory of the file backend. A relative path is resolved from the directory the server runs in. |
 | `HASS_MCP_CACHE_CONFIG_FILE` | not set | Path of a configuration file. |
@@ -27,7 +27,7 @@ The configuration is read once, the first time the cache is used. Restart the se
 `REDIS_URL` is not read. Use `HASS_MCP_CACHE_REDIS_URL`.
 
 !!! note "Default TTL"
-    Every cached function shipped with Hass-MCP sets its own TTL in code. `HASS_MCP_CACHE_DEFAULT_TTL` therefore changes nothing for the built-in data. It only applies to a function you decorate with `@cached` and no `ttl`.
+    Every cached function shipped with Hass-MCP sets its own TTL in code. `HASS_MCP_CACHE_DEFAULT_TTL` therefore changes nothing for the built-in data. It only applies to a function you decorate with `@cached` and no `ttl`. To change a built-in TTL, use the [`endpoints` key](#per-endpoint-ttl-endpoints) of the configuration file.
 
 ### Memory Backend
 
@@ -58,7 +58,9 @@ uv sync --extra redis
 uv pip install redis
 ```
 
-Clearing the cache runs `FLUSHDB` on the configured database, and keys have no namespace. Use a database number that nothing else uses.
+Every key is stored under the prefix `hass-mcp:`. Clearing the cache deletes only those keys, so the database can hold other data.
+
+If the Redis server cannot be reached when the cache is first used, the server logs one warning and uses the memory backend until it is restarted.
 
 ### File Backend
 
@@ -122,33 +124,45 @@ Every key is optional. An environment variable with a non-empty value overrides 
 
 ### Per-Endpoint TTL (`endpoints`)
 
-The file accepts an `endpoints` key. The name of an endpoint is the module name in `app/api/` (`entities`, `areas`, ...), optionally followed by a dot and the function name:
+The `endpoints` key of the file sets the TTL, in seconds, of cached functions. It wins over the TTL written in the code. The order is:
+
+1. the `endpoints` entry for the function, then the one for its module;
+2. the `ttl` of the `@cached` decorator (the [built-in values](#built-in-ttl-values));
+3. `HASS_MCP_CACHE_DEFAULT_TTL`, for a function whose decorator sets none.
+
+The name of an endpoint is the module name in `app/api/` (`entities` for every cached function of `app/api/entities.py`), optionally followed by a dot and the function name (`entities.get_entity_state`). The functions are listed in the [User Guide](user-guide.md#what-is-cached).
 
 ```json
 {
   "endpoints": {
-    "my_domain": 600,
-    "my_domain.get_items": { "ttl": 120 }
+    "automations": 600,
+    "areas": { "ttl": 900 },
+    "entities.get_entity_state": { "ttl": 5 },
+    "devices": {
+      "get_devices": { "ttl": 300 },
+      "get_device_statistics": 60
+    }
   }
 }
 ```
 
-An endpoint TTL is used only when the `@cached` decorator of that function sets no `ttl`. All built-in functions set one, so an `endpoints` entry for `entities`, `automations`, `areas` and the other built-in modules has no effect. To change a built-in TTL, change the decorator in `app/api/`.
+The accepted forms are the ones shown: a number or `{"ttl": n}` for a whole module, `"module.function": {"ttl": n}` for one function, and a module object that maps function names to a number or to `{"ttl": n}`. The values are examples. A value that is not an integer is ignored.
 
-Nested objects such as `{"entities": {"get_entities": {"ttl": 600}}}` are not read.
+A TTL of 0 or less means the function is not cached.
+
+A new TTL applies to results stored after the change. Entries already in the cache keep the lifetime they were stored with.
 
 ## Built-in TTL Values
 
 | Data | TTL |
 |------|-----|
 | State of one entity | 60 s |
-| Entity list with full attributes or chosen fields | 60 s |
-| Entity list in lean form (the default) | 1800 s |
+| Entity lists, domain summaries | 60 s |
 | Automations, scripts, scenes, devices, helpers, tags | 1800 s |
 | Integrations, entity and device registries, dashboard list, entities of an area | 300 s |
 | Areas, floors, labels, zones, blueprints, core configuration, version | 3600 s |
 
-These values are set in code and cannot be changed by configuration. The full list is in the [User Guide](user-guide.md#what-is-cached).
+These are the values set in code. An [`endpoints` entry](#per-endpoint-ttl-endpoints) replaces them. The full list is in the [User Guide](user-guide.md#what-is-cached).
 
 ## Backend Selection Guide
 
@@ -168,14 +182,14 @@ from app.core.cache.config import get_cache_config
 config = get_cache_config()
 print(config.get_all_config())
 
-# Set a TTL for a function decorated without ttl
-config.update_endpoint_ttl("my_domain", 120, "get_items")
+# Set the TTL of one function; it wins over the ttl of its decorator
+config.update_endpoint_ttl("entities", 5, "get_entity_state")
 
 # Read the file and the environment again
 config.reload()
 ```
 
-`reload()` refreshes the values held by the configuration object. The cache manager has already chosen its backend and its enabled state, so a backend change still needs a restart.
+`reload()` refreshes the values held by the configuration object. The cache manager has already chosen its backend and its enabled state, so a backend change still needs a restart. `reload()` also drops the TTLs set with `update_endpoint_ttl()`; only those in the file remain.
 
 `app.api.system` wraps the same calls as async functions: `get_cache_configuration()`, `update_cache_endpoint_ttl(domain, ttl, operation)` and `reload_cache_config()`.
 
@@ -184,8 +198,8 @@ config.reload()
 - **Unknown backend**: memory backend, with a warning.
 - **`redis` package missing, or `aiofiles` missing**: memory backend, with a warning.
 - **Cache directory cannot be created**: memory backend, with a warning.
-- **Redis server unreachable**: the Redis backend stays selected. Lookups fail with a warning and every call goes to Home Assistant.
-- **`HASS_MCP_CACHE_DEFAULT_TTL` or `HASS_MCP_CACHE_MAX_SIZE` not an integer**: the server fails at start with a `ValueError`.
+- **Redis server unreachable at first use**: memory backend, with a warning. If the Redis server goes away later, lookups fail with a warning and every call goes to Home Assistant.
+- **`HASS_MCP_CACHE_DEFAULT_TTL` or `HASS_MCP_CACHE_MAX_SIZE` not an integer**: the default (`300` or `1000`) is used.
 - **Configuration file missing or unreadable**: a warning, then environment variables and defaults are used.
 
 ## Configuration Examples
@@ -216,17 +230,9 @@ export HASS_MCP_CACHE_ENABLED=false
 
 ## Checking the Configuration
 
-From an MCP client, call `get_system_data(data_type="cache_statistics")`. The answer contains `cache_enabled`, `backend` (the configured name) and `health.backend_available`.
+From an MCP client, call `get_system_data(data_type="cache_statistics")`. The answer contains `cache_enabled`, `backend` and `health.backend_available`. `backend` is the backend in use: after a fallback it says `memory`, not the configured name.
 
-To see which backend class is really in use, look at the server log at start: it contains `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`, or a warning that explains the fallback. From Python:
-
-```python
-from app.core.cache.manager import get_cache_manager
-
-manager = await get_cache_manager()
-backend = await manager._get_backend()
-print(type(backend).__name__)
-```
+The reason for a fallback is in the server log. When the cache is first used the log contains `Initialized memory cache backend`, `Initialized Redis cache backend` or `Initialized file cache backend`, or a warning that explains the fallback.
 
 ## Security Considerations
 
