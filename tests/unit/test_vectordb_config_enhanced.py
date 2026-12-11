@@ -447,7 +447,7 @@ class TestDefaultValues:
     def test_default_embedding_model_name(self):
         """Test default embedding model name."""
         config = VectorDBConfig()
-        assert config.get_embedding_model_name() == "all-MiniLM-L6-v2"
+        assert config.get_embedding_model_name() == "paraphrase-multilingual-MiniLM-L12-v2"
 
     def test_default_embedding_dimensions(self):
         """Test default embedding dimensions."""
@@ -472,7 +472,7 @@ class TestDefaultValues:
     def test_default_indexing_auto_index(self):
         """Test default indexing auto-index."""
         config = VectorDBConfig()
-        assert config.get_indexing_auto_index() is False
+        assert config.get_indexing_auto_index() is True
 
     def test_default_indexing_update_on_change(self):
         """Test default indexing update-on-change."""
@@ -487,9 +487,9 @@ class TestDefaultValues:
     def test_default_search_similarity_threshold(self):
         """Test default similarity threshold."""
         config = VectorDBConfig()
-        assert config.get_search_similarity_threshold() == 0.7
+        assert config.get_search_similarity_threshold() == 0.35
 
     def test_default_search_hybrid_search(self):
         """Test default hybrid search."""
         config = VectorDBConfig()
-        assert config.get_search_hybrid_search() is False
+        assert config.get_search_hybrid_search() is True

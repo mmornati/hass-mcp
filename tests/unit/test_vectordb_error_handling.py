@@ -6,7 +6,6 @@ import pytest
 
 from app.core.vectordb.config import VectorDBConfig
 from app.core.vectordb.manager import VectorDBManager
-from app.core.vectordb.search import semantic_search
 
 
 class TestErrorHandling:
@@ -65,68 +64,6 @@ class TestErrorHandling:
             manager = VectorDBManager(config)
             with pytest.raises(RuntimeError, match="health check"):
                 await manager.initialize()
-
-    @pytest.mark.asyncio
-    async def test_search_fallback_to_keyword(self):
-        """Test semantic search fallback to keyword search."""
-        with (
-            patch("app.core.vectordb.search.get_vectordb_manager") as mock_manager_getter,
-            patch("app.core.vectordb.search.get_entities") as mock_get_entities,
-        ):
-            mock_manager = MagicMock()
-            mock_manager.config.is_enabled = MagicMock(return_value=True)
-            mock_manager.embed_texts = AsyncMock(side_effect=Exception("Embedding error"))
-            mock_manager_getter.return_value = mock_manager
-
-            mock_get_entities.return_value = [
-                {"entity_id": "light.living_room", "friendly_name": "Living Room Light"},
-            ]
-
-            results = await semantic_search("light", limit=10)
-
-            assert isinstance(results, list)
-            assert len(results) > 0
-            mock_get_entities.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_search_disabled_vectordb(self):
-        """Test semantic search when vector DB is disabled."""
-        with (
-            patch("app.core.vectordb.search.get_vectordb_manager") as mock_manager_getter,
-            patch("app.core.vectordb.search.get_entities") as mock_get_entities,
-        ):
-            mock_manager = MagicMock()
-            mock_manager.config.is_enabled = MagicMock(return_value=False)
-            mock_manager_getter.return_value = mock_manager
-
-            mock_get_entities.return_value = [
-                {"entity_id": "light.living_room", "friendly_name": "Living Room Light"},
-            ]
-
-            results = await semantic_search("light", limit=10)
-
-            assert isinstance(results, list)
-            mock_get_entities.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_search_empty_results(self):
-        """Test semantic search with empty results."""
-        with (
-            patch("app.core.vectordb.search.get_vectordb_manager") as mock_manager_getter,
-            patch("app.core.vectordb.search.get_entities") as mock_get_entities,
-        ):
-            mock_manager = MagicMock()
-            mock_manager.config.is_enabled = MagicMock(return_value=True)
-            mock_manager.embed_texts = AsyncMock(return_value=[[0.1] * 384])
-            mock_manager.search_vectors = AsyncMock(return_value=[])
-            mock_manager_getter.return_value = mock_manager
-
-            mock_get_entities.return_value = []
-
-            results = await semantic_search("nonexistent", limit=10)
-
-            assert isinstance(results, list)
-            assert len(results) == 0
 
     @pytest.mark.asyncio
     async def test_manager_embed_texts_error(self):

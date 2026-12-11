@@ -1,6 +1,6 @@
-"""Vector DB module for hass-mcp.
+"""Entity search for hass-mcp: words, meaning, and query understanding.
 
-This module provides vector database infrastructure for semantic search capabilities.
+Search by words always works. Search by meaning needs the optional ``vectordb`` extra.
 """
 
 from app.core.vectordb.classification import (
@@ -17,48 +17,32 @@ from app.core.vectordb.description import (
     generate_entity_description_batch,
     generate_entity_description_enhanced,
 )
-from app.core.vectordb.history import (
-    boost_entity_ranking,
-    clear_query_history,
-    get_entity_popularity,
-    get_query_history,
-    get_query_statistics,
-    store_query_history,
-)
 from app.core.vectordb.indexing import (
-    generate_entity_description,
-    generate_entity_metadata,
+    EntityIndex,
+    get_entity_index,
     get_indexing_status,
     index_entities,
-    index_entity,
-    remove_entity_from_index,
-    update_entity_index,
+    vector_search_unavailable_reason,
 )
+from app.core.vectordb.lexical import LexicalIndex, describe_entity
 from app.core.vectordb.manager import VectorDBManager, get_vectordb_manager
-from app.core.vectordb.relationships import (
-    build_relationship_graph,
-    find_entities_by_relationship,
-    get_entities_from_device,
-    get_entities_in_area,
-    get_related_entities,
-    get_relationship_statistics,
-)
-from app.core.vectordb.search import semantic_search
+from app.core.vectordb.search import search_home, semantic_search
 
 __all__ = [
     "VectorDBConfig",
     "get_vectordb_config",
     "VectorDBManager",
     "get_vectordb_manager",
-    "generate_entity_description",
+    "EntityIndex",
+    "get_entity_index",
+    "get_indexing_status",
+    "index_entities",
+    "vector_search_unavailable_reason",
+    "LexicalIndex",
+    "describe_entity",
     "generate_entity_description_enhanced",
     "generate_entity_description_batch",
-    "generate_entity_metadata",
-    "index_entity",
-    "index_entities",
-    "update_entity_index",
-    "remove_entity_from_index",
-    "get_indexing_status",
+    "search_home",
     "semantic_search",
     "classify_intent",
     "predict_domain",
@@ -67,16 +51,4 @@ __all__ = [
     "extract_parameters",
     "refine_query",
     "process_query",
-    "store_query_history",
-    "get_query_history",
-    "clear_query_history",
-    "get_query_statistics",
-    "get_entity_popularity",
-    "boost_entity_ranking",
-    "build_relationship_graph",
-    "find_entities_by_relationship",
-    "get_entities_in_area",
-    "get_entities_from_device",
-    "get_related_entities",
-    "get_relationship_statistics",
 ]

@@ -19,6 +19,8 @@ test = [
     "pytest>=8.3.5",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=4.1.0",
+    # The entity index is tested against a real Chroma database.
+    "chromadb>=0.4.0",
 ]
 dev = [
     "ruff>=0.1.0",
@@ -28,6 +30,7 @@ dev = [
     "pytest>=8.3.5",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=4.1.0",
+    "chromadb>=0.4.0",
 ]
 redis = [
     "redis>=5.0.0",

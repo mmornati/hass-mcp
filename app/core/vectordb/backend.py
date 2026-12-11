@@ -185,3 +185,25 @@ class VectorDBBackend(ABC):
     async def close(self) -> None:
         """Close connections and cleanup resources."""
         pass
+
+    async def upsert_vectors(
+        self,
+        collection_name: str,
+        vectors: list[list[float]],
+        ids: list[str],
+        metadata: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Add vectors, replacing the ones whose ID already exists.
+
+        Backends that do not override this fall back to ``add_vectors``.
+        """
+        await self.add_vectors(collection_name, vectors, ids, metadata)
+
+    async def list_metadata(self, collection_name: str) -> dict[str, dict[str, Any]]:
+        """Return the stored metadata of every vector, by ID."""
+        raise NotImplementedError
+
+    async def get_collection_metadata(self, collection_name: str) -> dict[str, Any]:
+        """Return the metadata the collection was created with."""
+        stats = await self.get_collection_stats(collection_name)
+        return dict(stats.get("metadata") or {})

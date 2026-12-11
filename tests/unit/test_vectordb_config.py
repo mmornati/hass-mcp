@@ -16,9 +16,9 @@ class TestVectorDBConfig:
 
             assert config.get_backend() == "chroma"
             assert config.get_embedding_model() == "sentence-transformers"
-            assert config.get_embedding_model_name() == "all-MiniLM-L6-v2"
+            assert config.get_embedding_model_name() == "paraphrase-multilingual-MiniLM-L12-v2"
             assert config.get_embedding_dimensions() == 384
-            assert config.get_chroma_path() == ".vectordb"
+            assert config.get_chroma_path().endswith("hass-mcp/vectordb")
             assert config.is_enabled() is True
 
     def test_custom_backend(self):

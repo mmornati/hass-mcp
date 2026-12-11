@@ -53,7 +53,7 @@ from app.core.vectordb.description import (  # noqa: PLC0415
     generate_entity_description_batch,
     generate_entity_description_enhanced,
 )
-from app.core.vectordb.search import semantic_search  # noqa: PLC0415
+from app.core.vectordb.search import search_home  # noqa: PLC0415
 
 logger = logging.getLogger(__name__)
 
@@ -689,32 +689,49 @@ async def search_entities(
     search_mode: str = "keyword",
     limit: int = 100,
     area_id: str | None = None,
-    similarity_threshold: float = 0.7,
+    similarity_threshold: float | None = None,
+    floor: str | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     """
-    Unified entity search tool that replaces list_entities, search_entities_tool, and semantic_search_entities_tool.
+    Find entities, by listing, by exact text or by natural-language description.
 
-    This unified tool supports multiple search modes:
-    - "keyword": Keyword-based search (default)
-    - "semantic": Semantic search using vector embeddings
-    - "hybrid": Combines both semantic and keyword search
+    Search modes:
+    - "keyword" (default): entities whose ID, name, state or attributes contain the
+      query text exactly. With no query, lists entities. When nothing contains the
+      text, the query is retried word by word (see "hybrid").
+    - "hybrid": natural-language search. Understands words in French, English and
+      Italian, the area, floor, device and labels of each entity, and what kind of
+      entity a word means ("lumière du salon", "upstairs bathroom temperature",
+      "prises cuisine"). Uses embeddings as well when the vector index is installed.
+    - "semantic": ranks by embeddings only when the vector index is ready; otherwise
+      behaves like "hybrid".
+
+    Prefer "hybrid" whenever the user describes what they want rather than giving an
+    exact name.
 
     Args:
-        query: Optional search query. If None, returns all entities (up to limit)
+        query: Search text. If None, returns entities up to limit (keyword mode)
         domain: Optional domain filter (e.g., 'light', 'switch', 'sensor')
-        search_mode: Search mode - "keyword", "semantic", or "hybrid" (default: "keyword")
+        search_mode: "keyword", "hybrid" or "semantic" (default: "keyword")
         limit: Maximum number of entities to return (default: 100)
-        area_id: Optional area filter for semantic search
-        similarity_threshold: Similarity threshold for semantic search (default: 0.7)
+        area_id: Optional area filter: an area ID, name or alias (hybrid/semantic)
+        similarity_threshold: Minimum embedding similarity for results found by
+            meaning only (default: server setting)
+        floor: Optional floor filter: a floor ID, name or alias (hybrid/semantic)
+        state: Keep only entities currently in this state, e.g. "on" (hybrid/semantic)
 
     Returns:
-        Dictionary containing search results with count, results, and domains
+        Keyword mode: count, results, domains.
+        Hybrid/semantic: count, results (best first, each with area, floor, device,
+        state, score and what matched), the engine used ("words", "words+vectors" or
+        "vectors") and the vector index status.
 
     Examples:
-        query="temperature", search_mode="keyword" - Keyword search
-        query="lights", search_mode="semantic" - Semantic search
-        query="kitchen", search_mode="hybrid" - Hybrid search
-        domain="light", limit=50 - List lights with limit
+        query="lumière du salon", search_mode="hybrid"
+        query="temperature", search_mode="hybrid", area_id="Chambre Gaia"
+        query="volets", search_mode="hybrid", floor="Etage", state="open"
+        domain="light", limit=50 - List lights
     """
     logger.info(
         f"Searching entities: query={query}, domain={domain}, mode={search_mode}, limit={limit}"
@@ -722,20 +739,29 @@ async def search_entities(
 
     try:
         if search_mode in ["semantic", "hybrid"]:
-            # Use semantic search
-            try:
-                result = await semantic_search(
-                    query=query or "",
-                    domain=domain,
-                    area_id=area_id,
-                    limit=limit,
-                    similarity_threshold=similarity_threshold,
-                    search_mode=search_mode,
-                )
-                return result
-            except Exception as e:
-                logger.warning(f"Semantic search failed: {e}, falling back to keyword search")
-                search_mode = "keyword"
+            if not query or not query.strip():
+                return {
+                    "error": "A query is required for hybrid and semantic search. "
+                    "To list entities, use search_mode='keyword'.",
+                    "count": 0,
+                    "results": [],
+                }
+            return await search_home(
+                query,
+                domain=domain,
+                area=area_id,
+                floor=floor,
+                limit=limit,
+                mode=search_mode,
+                state=state,
+                similarity_threshold=similarity_threshold,
+            )
+        if search_mode != "keyword":
+            return {
+                "error": f"Invalid search_mode '{search_mode}'. Valid: keyword, hybrid, semantic",
+                "count": 0,
+                "results": [],
+            }
 
         # Use keyword search (default or fallback)
         if query:
@@ -747,6 +773,22 @@ async def search_entities(
 
         if isinstance(entities_list, dict) and "error" in entities_list:
             return {"error": entities_list["error"], "count": 0, "results": [], "domains": {}}
+
+        if query and not entities_list:
+            # Nothing contains the text as written ("lumière du salon"): look for the
+            # words instead of giving an empty answer.
+            try:
+                found = await search_home(query, domain=domain, limit=min(limit, 20), mode="words")
+            except Exception as e:
+                logger.debug(f"Word search fallback failed: {e}")
+                found = {}
+            if found.get("results"):
+                return {
+                    **found,
+                    "search_mode": "keyword",
+                    "note": "No entity contains this exact text; results come from a "
+                    "word-by-word search. Use search_mode='hybrid' for natural language.",
+                }
 
         # Format results similar to search_entities_tool
         domains_count = {}

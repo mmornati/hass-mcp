@@ -1,4 +1,10 @@
-# Vector DB Testing Guide
+# Vector DB Testing
+
+!!! note
+    The tests that matter most are `tests/unit/test_vectordb_chroma_real.py`, which run
+    the entity index against a real Chroma database (`chromadb` is part of the `test`
+    and `dev` extras), and `tests/unit/test_vectordb_lexical.py`, which pin what the word
+    search finds on a small home (`tests/home_fixture.py`). Guide
 
 This document provides comprehensive information about testing the Vector DB integration, including unit tests, integration tests, and performance benchmarks.
 
@@ -24,8 +30,6 @@ tests/
 │   ├── test_vectordb_indexing.py         # Entity indexing tests
 │   ├── test_vectordb_search.py          # Semantic search tests
 │   ├── test_vectordb_classification.py   # Query classification tests
-│   ├── test_vectordb_history.py         # Query history tests
-│   ├── test_vectordb_relationships.py   # Relationship graph tests
 │   └── test_vectordb_description.py      # Description generation tests
 ├── integration/
 │   ├── test_vectordb_indexing.py         # Integration tests for indexing
@@ -211,25 +215,6 @@ Tests for query intent classification:
 - Entity extraction
 - Parameter extraction
 - Query refinement
-
-### History Tests
-
-Tests for query history and learning:
-
-- Storing query history
-- Retrieving query history
-- Query statistics
-- Entity popularity calculation
-- Personalized ranking
-
-### Relationship Tests
-
-Tests for entity relationship graph:
-
-- Building relationship graph
-- Querying related entities
-- Relationship statistics
-- Various relationship types
 
 ### Description Tests
 

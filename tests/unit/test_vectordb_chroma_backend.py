@@ -154,7 +154,8 @@ class TestChromaBackend:
                 ["id1"],
                 [{"test": "metadata"}],
             )
-            mock_collection.add.assert_called_once()
+            # Upsert, so that indexing an entity again replaces it.
+            mock_collection.upsert.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_search_vectors(self, backend):
@@ -232,7 +233,7 @@ class TestChromaBackend:
         """Test getting collection statistics."""
         mock_collection = MagicMock()
         mock_collection.count.return_value = 10
-        mock_collection.peek.return_value = {
+        mock_collection.get.return_value = {
             "embeddings": [[0.1, 0.2, 0.3]],
         }
         mock_collection.metadata = {"test": "metadata"}

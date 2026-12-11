@@ -21,6 +21,16 @@ except ImportError:
     YAML_AVAILABLE = False
 
 
+# A multilingual model: entity names are rarely in English only.
+DEFAULT_EMBEDDING_MODEL_NAME = "paraphrase-multilingual-MiniLM-L12-v2"
+# The index lives with the user's other cached data, not in the working directory
+# (which is arbitrary when the server is started by an MCP client).
+DEFAULT_VECTOR_DB_PATH = str(Path.home() / ".cache" / "hass-mcp" / "vectordb")
+# Cosine similarity between a short query and an entity description is rarely above
+# 0.7 even for a good match.
+DEFAULT_SIMILARITY_THRESHOLD = 0.35
+
+
 class VectorDBConfig:
     """
     Vector DB configuration manager.
@@ -133,11 +143,11 @@ class VectorDBConfig:
         defaults = {
             "backend": "chroma",
             "embedding_model": "sentence-transformers",
-            "embedding_model_name": "all-MiniLM-L6-v2",
+            "embedding_model_name": DEFAULT_EMBEDDING_MODEL_NAME,
             "embedding_dimensions": 384,
             "embedding_device": "cpu",
             # Chroma configuration
-            "chroma_path": ".vectordb",
+            "chroma_path": DEFAULT_VECTOR_DB_PATH,
             "collection_name": "entities",
             # Qdrant configuration
             "qdrant_url": "http://localhost:6333",
@@ -154,14 +164,14 @@ class VectorDBConfig:
             "openai_model": "text-embedding-3-small",
             # Cohere configuration
             "cohere_api_key": None,
-            "cohere_model": "embed-english-v3.0",
+            "cohere_model": "embed-multilingual-v3.0",
             # Performance configuration
             "indexing_batch_size": 100,
-            "indexing_auto_index": False,
+            "indexing_auto_index": True,
             "indexing_update_on_change": True,
             "search_default_limit": 10,
-            "search_similarity_threshold": 0.7,
-            "search_hybrid_search": False,
+            "search_similarity_threshold": DEFAULT_SIMILARITY_THRESHOLD,
+            "search_hybrid_search": True,
             # Enable/disable
             "enabled": True,
         }

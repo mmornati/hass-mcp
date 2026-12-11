@@ -1,404 +1,264 @@
-"""Semantic search module for hass-mcp.
+"""Entity search for hass-mcp.
 
-This module provides semantic search functionality for entities using
-natural language queries and vector similarity.
+A query is answered from two rankings:
+
+- words (``app.core.vectordb.lexical``): always available, understands names, areas,
+  floors, devices, labels, and the kind of entity a word designates, in French,
+  English and Italian;
+- meaning (``app.core.vectordb.indexing``): optional, uses an embedding model to find
+  entities that are described with different words than the query.
+
+Both work on the home graph, so "lumière du salon" finds the lights of the area named
+Salon even when their names do not contain the word.
 """
 
 import logging
 from typing import Any
 
-from app.api.entities import get_entities, get_entity_state
-from app.core.vectordb.config import VectorDBConfig, get_vectordb_config
-from app.core.vectordb.indexing import ENTITY_COLLECTION
-from app.core.vectordb.manager import VectorDBManager, get_vectordb_manager
+from app.core.homegraph import PRIMARY_DOMAINS, EntityNode, HomeGraph, get_home_graph
+from app.core.vectordb.config import get_vectordb_config
+from app.core.vectordb.indexing import get_entity_index
+from app.core.vectordb.lexical import LexicalIndex, query_terms
 
 logger = logging.getLogger(__name__)
+
+SEARCH_MODES = ("hybrid", "semantic", "words")
+
+# How many candidates each ranking contributes before they are merged.
+_CANDIDATES = 50
+
+# Below this, a result shares too little with the query to be worth returning.
+_MIN_SCORE = 0.1
+
+_lexical: LexicalIndex | None = None
+
+
+def _lexical_index(graph: HomeGraph) -> LexicalIndex:
+    """Return the word index of a graph, rebuilding it when the graph changed."""
+    global _lexical
+    if _lexical is None or _lexical.graph is not graph:
+        _lexical = LexicalIndex(graph)
+    return _lexical
+
+
+def _resolve(graph: HomeGraph, area: str | None, floor: str | None) -> tuple[Any, Any, str | None]:
+    """Turn area and floor names into IDs. Returns (area_id, floor_id, error)."""
+    area_id = floor_id = None
+    if area:
+        area_id = graph.find_area(area)
+        if area_id is None:
+            names = sorted(str(a.get("name")) for a in graph.areas.values() if a.get("name"))
+            return None, None, f"Unknown area '{area}'. Areas: {', '.join(names)}"
+    if floor:
+        floor_id = graph.find_floor(floor)
+        if floor_id is None:
+            names = sorted(str(f.get("name")) for f in graph.floors.values() if f.get("name"))
+            return None, None, f"Unknown floor '{floor}'. Floors: {', '.join(names)}"
+    return area_id, floor_id, None
+
+
+def _prior(entity: EntityNode) -> float:
+    """How likely an entity is to be what a person asks for, whatever the query."""
+    weight = 1.0
+    if entity.category in ("config", "diagnostic"):
+        weight *= 0.6
+    if entity.hidden:
+        weight *= 0.5
+    if entity.domain not in PRIMARY_DOMAINS:
+        weight *= 0.85
+    return weight
+
+
+async def _current_states(entity_ids: list[str]) -> dict[str, str]:
+    """Current state of each entity (best effort: search works without it)."""
+    if not entity_ids:
+        return {}
+    try:
+        from app.api.entities import get_entities  # noqa: PLC0415
+
+        states = await get_entities(limit=0, fields=["state"])
+        if isinstance(states, list):
+            wanted = set(entity_ids)
+            return {
+                s["entity_id"]: str(s.get("state"))
+                for s in states
+                if isinstance(s, dict) and s.get("entity_id") in wanted
+            }
+    except Exception as e:
+        logger.debug(f"Could not read states for search results: {e}")
+    return {}
+
+
+def _rank(
+    scored: dict[str, dict[str, Any]], mode: str, threshold: float, vectors_used: bool
+) -> list[tuple[float, dict[str, Any]]]:
+    """Merge the word score and the similarity of each candidate into one ranking."""
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for item in scored.values():
+        words = item["words"]
+        meaning = item.get("meaning")
+        if vectors_used and mode == "semantic":
+            if meaning is None or meaning < threshold:
+                continue
+            score = meaning * _prior(item["entity"])
+        elif meaning is None:
+            score = words
+        elif words > 0:
+            # Both agree: meaning closes part of the gap to a perfect score.
+            score = words + (1.0 - words) * 0.5 * meaning
+        elif meaning >= threshold:
+            # Found by meaning only: plausible, but below a result the words confirm.
+            score = 0.7 * meaning * _prior(item["entity"])
+        else:
+            continue
+        if score >= _MIN_SCORE:
+            ranked.append((score, item))
+    ranked.sort(key=lambda r: (-r[0], len(r[1]["entity"].name), r[1]["entity"].entity_id))
+    return ranked
+
+
+async def search_home(
+    query: str,
+    domain: str | None = None,
+    area: str | None = None,
+    floor: str | None = None,
+    limit: int = 20,
+    mode: str = "hybrid",
+    state: str | None = None,
+    similarity_threshold: float | None = None,
+    include_hidden: bool = False,
+) -> dict[str, Any]:
+    """Find entities from a free-text query.
+
+    Args:
+        query: What to look for, in natural language ("lumière du salon",
+            "upstairs bathroom temperature").
+        domain: Keep only this domain (``light``, ``sensor``, ...).
+        area: Keep only this area (ID, name or alias).
+        floor: Keep only this floor (ID, name or alias).
+        limit: Maximum number of results.
+        mode: ``hybrid`` (words and meaning), ``semantic`` (meaning only, when the
+            vector index is ready) or ``words``.
+        state: Keep only entities currently in this state ("on", "open", ...).
+        similarity_threshold: Minimum cosine similarity for a result found by meaning
+            only. Defaults to the configured value.
+        include_hidden: Also return entities hidden in Home Assistant.
+
+    Returns:
+        A dictionary with ``results`` (best first, each with its area, floor, device,
+        current state, score and what matched), ``count``, the ``engine`` actually
+        used (``words``, ``vectors`` or ``words+vectors``) and the vector index status.
+    """
+    if mode not in SEARCH_MODES:
+        return {"error": f"Invalid mode '{mode}'. Valid: {', '.join(SEARCH_MODES)}"}
+    limit = max(1, int(limit))
+    graph = await get_home_graph()
+    area_id, floor_id, error = _resolve(graph, area, floor)
+    if error:
+        return {"error": error, "count": 0, "results": []}
+
+    config = get_vectordb_config()
+    threshold = (
+        config.get_search_similarity_threshold()
+        if similarity_threshold is None
+        else similarity_threshold
+    )
+
+    index = get_entity_index()
+    if mode != "words" and config.get_indexing_auto_index():
+        index.ensure_started(graph)
+    use_vectors = mode != "words" and index.queryable() and bool(query.strip())
+
+    lexical = _lexical_index(graph)
+    hits = (
+        lexical.search(
+            query,
+            domain=domain,
+            area_id=area_id,
+            floor_id=floor_id,
+            limit=_CANDIDATES,
+            include_hidden=include_hidden,
+        )
+        if query.strip()
+        else []
+    )
+    scored: dict[str, dict[str, Any]] = {
+        hit.entity.entity_id: {"entity": hit.entity, "words": hit.score, "matched": hit.matched}
+        for hit in hits
+    }
+
+    vectors_used = False
+    if use_vectors:
+        where = {
+            k: v for k, v in (("domain", domain), ("area_id", area_id), ("floor_id", floor_id)) if v
+        }
+        try:
+            for entity_id, similarity in await index.query(query, _CANDIDATES, where):
+                node = graph.entities.get(entity_id)
+                if node is None or (node.hidden and not include_hidden):
+                    continue
+                scored.setdefault(entity_id, {"entity": node, "words": 0.0, "matched": {}})[
+                    "meaning"
+                ] = similarity
+            vectors_used = True
+        except Exception as e:
+            logger.warning(f"Vector search failed, using words only: {e}")
+
+    ranked = _rank(scored, mode, threshold, vectors_used)
+
+    states = await _current_states([item["entity"].entity_id for _, item in ranked])
+    results: list[dict[str, Any]] = []
+    for score, item in ranked:
+        entity: EntityNode = item["entity"]
+        current = states.get(entity.entity_id)
+        if state and (current or "").lower() != state.lower():
+            continue
+        result = {**entity.summary(), "state": current, "score": round(min(score, 1.0), 3)}
+        if item["matched"]:
+            result["matched"] = item["matched"]
+        if item.get("meaning") is not None:
+            result["similarity"] = round(item["meaning"], 3)
+        results.append(result)
+        if len(results) >= limit:
+            break
+
+    engine = "words"
+    if vectors_used:
+        engine = "vectors" if mode == "semantic" else "words+vectors"
+    answer: dict[str, Any] = {
+        "query": query,
+        "count": len(results),
+        "results": results,
+        "search_mode": mode,
+        "engine": engine,
+        "query_terms": query_terms(query),
+    }
+    if mode != "words":
+        answer["vector_index"] = index.status()
+    return answer
 
 
 async def semantic_search(
     query: str,
     domain: str | None = None,
     area_id: str | None = None,
-    device_manufacturer: str | None = None,
-    entity_state: str | None = None,
     limit: int = 10,
     similarity_threshold: float | None = None,
+    entity_state: str | None = None,
     hybrid_search: bool | None = None,
-    manager: VectorDBManager | None = None,
-    config: VectorDBConfig | None = None,
+    **_: Any,
 ) -> list[dict[str, Any]]:
+    """Search entities and return the list of results (older entry point).
+
+    New code should call ``search_home``, which also reports the engine used.
     """
-    Perform semantic search for entities using natural language queries.
-
-    Args:
-        query: Natural language search query
-        domain: Optional domain filter (e.g., "light", "sensor")
-        area_id: Optional area/room filter
-        device_manufacturer: Optional device manufacturer filter
-        entity_state: Optional entity state filter (e.g., "on", "off")
-        limit: Maximum number of results to return
-        similarity_threshold: Minimum similarity score (0.0-1.0)
-        hybrid_search: Whether to use hybrid search (combines semantic + keyword)
-        manager: Optional VectorDBManager instance
-        config: Optional VectorDBConfig instance
-
-    Returns:
-        List of entities with similarity scores and metadata:
-        - entity_id: Entity ID
-        - similarity_score: Similarity score (0.0-1.0)
-        - entity: Entity state dictionary
-        - explanation: Explanation for why entity matched
-        - metadata: Entity metadata from vector DB
-    """
-    manager = manager or get_vectordb_manager()
-    config = config or get_vectordb_config()
-
-    if not config.is_enabled():
-        logger.debug("Vector DB is disabled, falling back to keyword search")
-        return await _keyword_search(query, domain, area_id, limit)
-
-    # Get configuration values
-    if similarity_threshold is None:
-        similarity_threshold = config.get_search_similarity_threshold()
-    if hybrid_search is None:
-        hybrid_search = config.get_search_hybrid_search()
-    if limit is None:
-        limit = config.get_search_default_limit()
-
-    try:
-        # Initialize if needed
-        if not manager._initialized:
-            await manager.initialize()
-
-        # Build metadata filters
-        filter_metadata: dict[str, Any] = {}
-        if domain:
-            filter_metadata["domain"] = domain
-        if area_id:
-            filter_metadata["area_id"] = area_id
-        if device_manufacturer:
-            filter_metadata["manufacturer"] = device_manufacturer
-
-        # Perform semantic search
-        vector_results = await manager.search_vectors(
-            collection_name=ENTITY_COLLECTION,
-            query_text=query,
-            limit=limit * 2,  # Get more results for ranking
-            filter_metadata=filter_metadata if filter_metadata else None,
-        )
-
-        # Process and rank results
-        results = await _process_search_results(
-            vector_results, query, similarity_threshold, entity_state, limit
-        )
-
-        # Hybrid search: combine with keyword search if enabled
-        if hybrid_search:
-            keyword_results = await _keyword_search(query, domain, area_id, limit)
-            results = _merge_and_rank_results(results, keyword_results, limit)
-
-        return results[:limit]
-
-    except Exception as e:
-        logger.error(f"Semantic search failed: {e}, falling back to keyword search")
-        return await _keyword_search(query, domain, area_id, limit)
-
-
-async def _process_search_results(
-    vector_results: list[dict[str, Any]],
-    query: str,
-    similarity_threshold: float,
-    entity_state: str | None,
-    limit: int,
-) -> list[dict[str, Any]]:
-    """
-    Process and rank vector search results.
-
-    Args:
-        vector_results: Raw vector search results
-        query: Original query string
-        similarity_threshold: Minimum similarity score
-        entity_state: Optional entity state filter
-        limit: Maximum results
-
-    Returns:
-        Processed and ranked results
-    """
-    processed_results = []
-
-    for result in vector_results:
-        entity_id = result.get("id") or result.get("entity_id")
-        if not entity_id:
-            continue
-
-        similarity_score = result.get("distance") or result.get("similarity")
-        if similarity_score is None:
-            continue
-
-        # Convert distance to similarity
-        # Chroma uses cosine distance (0 = identical, 2 = opposite)
-        # Convert to similarity (1.0 = identical, 0.0 = opposite)
-        if "distance" in result:
-            # Chroma returns cosine distance (0-2 range)
-            # Convert to similarity: similarity = 1 - (distance / 2)
-            distance = float(similarity_score)
-            similarity_score = max(0.0, min(1.0, 1.0 - (distance / 2.0)))
-        elif isinstance(similarity_score, (int, float)):
-            if similarity_score <= 0:
-                similarity_score = 0.0
-            elif similarity_score > 1.0:
-                # Likely a distance metric, convert to similarity
-                similarity_score = 1.0 / (1.0 + similarity_score)
-            else:
-                # Already in 0-1 range, just ensure it's a float
-                similarity_score = float(similarity_score)
-
-        # Apply similarity threshold
-        if similarity_score < similarity_threshold:
-            continue
-
-        # Get entity state
-        try:
-            entity = await get_entity_state(entity_id, lean=True)
-            if isinstance(entity, dict) and "error" in entity:
-                continue
-
-            # Filter by state if specified
-            if entity_state and entity.get("state", "").lower() != entity_state.lower():
-                continue
-
-            # Build explanation
-            explanation = _build_explanation(entity, query, similarity_score)
-
-            # Boost score for exact matches
-            boosted_score = _boost_score(
-                entity, query, similarity_score, result.get("metadata", {})
-            )
-
-            processed_results.append(
-                {
-                    "entity_id": entity_id,
-                    "similarity_score": boosted_score,
-                    "entity": entity,
-                    "explanation": explanation,
-                    "metadata": result.get("metadata", {}),
-                }
-            )
-        except Exception as e:
-            logger.debug(f"Failed to get entity {entity_id}: {e}")
-            continue
-
-    # Sort by similarity score (descending)
-    processed_results.sort(key=lambda x: x["similarity_score"], reverse=True)
-
-    return processed_results
-
-
-def _build_explanation(entity: dict[str, Any], query: str, similarity_score: float) -> str:
-    """
-    Build explanation for why entity matched.
-
-    Args:
-        entity: Entity state dictionary
-        query: Original query string
-        similarity_score: Similarity score
-
-    Returns:
-        Explanation string
-    """
-    parts = []
-    entity_id = entity.get("entity_id", "")
-    friendly_name = entity.get("attributes", {}).get("friendly_name", "")
-    domain = entity_id.split(".")[0] if "." in entity_id else "unknown"
-    area_id = entity.get("attributes", {}).get("area_id")
-
-    if friendly_name:
-        parts.append(f'Entity "{friendly_name}"')
-    else:
-        parts.append(f'Entity "{entity_id}"')
-
-    parts.append(f"({domain})")
-
-    if area_id:
-        parts.append(f'in area "{area_id}"')
-
-    parts.append(f"matched with {similarity_score:.2%} similarity")
-
-    return " ".join(parts)
-
-
-def _boost_score(
-    entity: dict[str, Any],
-    query: str,
-    base_score: float,
-    metadata: dict[str, Any],
-) -> float:
-    """
-    Boost similarity score for exact matches.
-
-    Args:
-        entity: Entity state dictionary
-        query: Original query string
-        base_score: Base similarity score
-        metadata: Entity metadata
-
-    Returns:
-        Boosted similarity score
-    """
-    boosted_score = base_score
-    query_lower = query.lower()
-    entity_id = entity.get("entity_id", "").lower()
-    friendly_name = entity.get("attributes", {}).get("friendly_name", "").lower()
-    domain = entity_id.split(".")[0] if "." in entity_id else ""
-    area_id = entity.get("attributes", {}).get("area_id", "").lower()
-
-    # Boost for exact entity_id match
-    if query_lower in entity_id:
-        boosted_score = min(1.0, boosted_score + 0.2)
-
-    # Boost for exact friendly_name match
-    if friendly_name and query_lower in friendly_name:
-        boosted_score = min(1.0, boosted_score + 0.15)
-
-    # Boost for domain match
-    if domain and domain in query_lower:
-        boosted_score = min(1.0, boosted_score + 0.1)
-
-    # Boost for area match
-    if area_id and area_id in query_lower:
-        boosted_score = min(1.0, boosted_score + 0.1)
-
-    return boosted_score
-
-
-async def _keyword_search(
-    query: str,
-    domain: str | None = None,
-    area_id: str | None = None,
-    limit: int = 10,
-) -> list[dict[str, Any]]:
-    """
-    Perform keyword-based search for entities.
-
-    Args:
-        query: Search query string
-        domain: Optional domain filter
-        area_id: Optional area filter
-        limit: Maximum results
-
-    Returns:
-        List of entities with keyword match scores
-    """
-    try:
-        entities = await get_entities(domain=domain, search_query=query, limit=limit * 2, lean=True)
-        if isinstance(entities, dict) and "error" in entities:
-            return []
-
-        results = []
-        query_lower = query.lower()
-        query_words = set(query_lower.split())
-
-        for entity in entities:
-            if not isinstance(entity, dict):
-                continue
-
-            entity_id = entity.get("entity_id", "").lower()
-            friendly_name = entity.get("attributes", {}).get("friendly_name", "").lower()
-            entity_area_id = entity.get("attributes", {}).get("area_id", "").lower()
-
-            # Filter by area if specified
-            if area_id and entity_area_id != area_id.lower():
-                continue
-
-            # Calculate keyword match score
-            score = 0.0
-            matches = []
-
-            # Check entity_id
-            if query_lower in entity_id:
-                score += 0.5
-                matches.append("entity_id")
-
-            # Check friendly_name
-            if friendly_name:
-                if query_lower in friendly_name:
-                    score += 0.4
-                    matches.append("friendly_name")
-                # Check word matches
-                name_words = set(friendly_name.split())
-                common_words = query_words.intersection(name_words)
-                if common_words:
-                    score += 0.1 * len(common_words)
-                    matches.append("name_words")
-
-            if score > 0:
-                results.append(
-                    {
-                        "entity_id": entity.get("entity_id"),
-                        "similarity_score": score,
-                        "entity": entity,
-                        "explanation": f"Keyword match in {', '.join(matches)}",
-                        "metadata": {},
-                    }
-                )
-
-        # Sort by score (descending)
-        results.sort(key=lambda x: x["similarity_score"], reverse=True)
-
-        return results[:limit]
-
-    except Exception as e:
-        logger.error(f"Keyword search failed: {e}")
-        return []
-
-
-def _merge_and_rank_results(
-    semantic_results: list[dict[str, Any]],
-    keyword_results: list[dict[str, Any]],
-    limit: int,
-) -> list[dict[str, Any]]:
-    """
-    Merge and rank semantic and keyword search results.
-
-    Args:
-        semantic_results: Semantic search results
-        keyword_results: Keyword search results
-        limit: Maximum results
-
-    Returns:
-        Merged and ranked results
-    """
-    # Create a map of entity_id to best result
-    result_map: dict[str, dict[str, Any]] = {}
-
-    # Add semantic results (weighted higher)
-    for result in semantic_results:
-        entity_id = result.get("entity_id")
-        if entity_id:
-            # Boost semantic results
-            result["similarity_score"] = result.get("similarity_score", 0.0) * 1.2
-            result["source"] = "semantic"
-            result_map[entity_id] = result
-
-    # Add keyword results (merge or add)
-    for result in keyword_results:
-        entity_id = result.get("entity_id")
-        if entity_id:
-            if entity_id in result_map:
-                # Merge: use higher score
-                existing_score = result_map[entity_id].get("similarity_score", 0.0)
-                keyword_score = result.get("similarity_score", 0.0)
-                if keyword_score > existing_score:
-                    result["similarity_score"] = keyword_score
-                    result["source"] = "hybrid"
-                    result_map[entity_id] = result
-            else:
-                # Add new result
-                result["source"] = "keyword"
-                result_map[entity_id] = result
-
-    # Convert to list and sort
-    merged_results = list(result_map.values())
-    merged_results.sort(key=lambda x: x.get("similarity_score", 0.0), reverse=True)
-
-    return merged_results[:limit]
+    answer = await search_home(
+        query,
+        domain=domain,
+        area=area_id,
+        limit=limit,
+        mode="semantic" if hybrid_search is False else "hybrid",
+        state=entity_state,
+        similarity_threshold=similarity_threshold,
+    )
+    return list(answer.get("results", []))

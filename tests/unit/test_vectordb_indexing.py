@@ -1,484 +1,327 @@
-"""Unit tests for app.core.vectordb.indexing module."""
+"""Unit tests for the entity vector index (app.core.vectordb.indexing).
 
-from unittest.mock import AsyncMock, MagicMock, patch
+The index runs here against an in-memory store. ``test_vectordb_chroma_real.py`` runs
+the same index against a real Chroma database.
+"""
+
+import asyncio
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 
-from app.core.vectordb.indexing import (
-    generate_entity_description,
-    generate_entity_metadata,
-    get_indexing_status,
-    index_entities,
-    index_entity,
-    remove_entity_from_index,
-    update_entity_index,
-)
-from app.core.vectordb.manager import VectorDBManager
+from app.core.vectordb import indexing
+from app.core.vectordb.indexing import ENTITY_COLLECTION, EntityIndex, is_indexed
+from tests.home_fixture import WordVectors, make_home
 
 
-class TestGenerateEntityDescription:
-    """Test the generate_entity_description function."""
+class MemoryBackend:
+    """The part of a vector store the index uses, in memory."""
 
-    def test_basic_description(self):
-        """Test basic entity description generation."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
+    def __init__(self) -> None:
+        self.collections: dict[str, dict[str, Any]] = {}
+        self.upserts = 0
 
-        description = generate_entity_description(entity)
-        assert "Living Room Light" in description
-        assert "light entity" in description.lower()
+    async def collection_exists(self, name):
+        return name in self.collections
 
-    def test_description_with_area(self):
-        """Test description generation with area."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
+    async def create_collection(self, name, metadata=None):
+        self.collections[name] = {"metadata": dict(metadata or {}), "rows": {}}
 
-        description = generate_entity_description(entity, area_name="Living Room")
-        assert "Living Room Light" in description
-        assert "in the Living Room area" in description
+    async def delete_collection(self, name):
+        self.collections.pop(name, None)
 
-    def test_description_with_device(self):
-        """Test description generation with device info."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
+    async def get_collection_metadata(self, name):
+        return self.collections[name]["metadata"]
 
-        device_info = {"manufacturer": "Philips", "model": "Hue"}
+    async def list_metadata(self, name):
+        return {i: row["metadata"] for i, row in self.collections[name]["rows"].items()}
 
-        description = generate_entity_description(entity, device_info=device_info)
-        assert "Living Room Light" in description
-        assert "Philips" in description
-        assert "Hue" in description
+    async def upsert_vectors(self, name, vectors, ids, metadata=None):
+        self.upserts += len(ids)
+        for item_id, vector, meta in zip(ids, vectors, metadata or [{}] * len(ids), strict=True):
+            self.collections[name]["rows"][item_id] = {"vector": vector, "metadata": meta}
 
-    def test_light_capabilities(self):
-        """Test description generation for light with capabilities."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-                "supported_color_modes": ["brightness", "color_temp"],
-                "brightness": 255,
-            },
-        }
+    async def delete_vectors(self, name, ids):
+        for item_id in ids:
+            self.collections[name]["rows"].pop(item_id, None)
 
-        description = generate_entity_description(entity)
-        assert "Supports brightness, color_temp" in description
-        assert "brightness control" in description
-
-    def test_sensor_description(self):
-        """Test description generation for sensor."""
-        entity = {
-            "entity_id": "sensor.temperature",
-            "state": "21.5",
-            "attributes": {
-                "friendly_name": "Temperature",
-                "device_class": "temperature",
-                "unit_of_measurement": "°C",
-            },
-        }
-
-        description = generate_entity_description(entity)
-        assert "Temperature" in description
-        assert "temperature sensor" in description.lower()
-        assert "measured in °C" in description
-
-    def test_climate_description(self):
-        """Test description generation for climate entity."""
-        entity = {
-            "entity_id": "climate.living_room",
-            "state": "heat",
-            "attributes": {
-                "friendly_name": "Living Room Thermostat",
-                "current_temperature": 21.5,
-                "temperature": 22.0,
-                "hvac_mode": "heat",
-            },
-        }
-
-        description = generate_entity_description(entity)
-        assert "Living Room Thermostat" in description
-        assert "current temperature 21.5" in description
-        assert "target temperature 22.0" in description
-        assert "mode heat" in description
-
-    def test_fallback_to_entity_id(self):
-        """Test description generation when no friendly name."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {},
-        }
-
-        description = generate_entity_description(entity)
-        assert "light entity" in description.lower()
-        assert "Currently on" in description
+    async def search(self, name, vector, limit, where):
+        rows = []
+        for item_id, row in self.collections[name]["rows"].items():
+            if where and any(row["metadata"].get(k) != v for k, v in where.items()):
+                continue
+            similarity = sum(a * b for a, b in zip(vector, row["vector"], strict=True))
+            rows.append({"id": item_id, "distance": 1.0 - similarity})
+        return sorted(rows, key=lambda r: r["distance"])[:limit]
 
 
-class TestGenerateEntityMetadata:
-    """Test the generate_entity_metadata function."""
+class MemoryManager:
+    """Stands for VectorDBManager, with the store and the model above."""
+
+    def __init__(self) -> None:
+        self.backend = MemoryBackend()
+        self.embedding_model = WordVectors()
+
+    async def initialize(self):
+        return None
+
+    async def embed_texts(self, texts, kind="document"):
+        return await self.embedding_model.embed(texts, kind)
+
+    async def search_vectors(self, collection_name, query_text, limit=10, filter_metadata=None):
+        vector = (await self.embed_texts([query_text], "query"))[0]
+        return await self.backend.search(collection_name, vector, limit, filter_metadata)
+
+
+@pytest.fixture
+def available():
+    with patch.object(indexing, "vector_search_unavailable_reason", return_value=None):
+        yield
+
+
+@pytest.fixture
+def index(available):
+    return EntityIndex(MemoryManager())
+
+
+def rows(index: EntityIndex) -> dict[str, Any]:
+    return index.manager.backend.collections[ENTITY_COLLECTION]["rows"]
+
+
+class TestWhatIsIndexed:
+    def test_main_entities_only(self):
+        graph = make_home()
+        assert is_indexed(graph.entities["light.salon_spot_01"])
+        assert not is_indexed(graph.entities["sensor.capteur_salon_battery"])  # diagnostic
+        assert not is_indexed(graph.entities["light.cachee_salon"])  # hidden
+
+
+class TestSync:
+    @pytest.mark.asyncio
+    async def test_first_sync_indexes_every_main_entity(self, index):
+        graph = make_home()
+        result = await index.sync(graph)
+        expected = {e.entity_id for e in graph.entities.values() if is_indexed(e)}
+        assert set(rows(index)) == expected
+        assert result == {"added_or_updated": len(expected), "removed": 0, "total": len(expected)}
+        assert index.indexed == index.total == len(expected)
 
     @pytest.mark.asyncio
-    async def test_basic_metadata(self):
-        """Test basic metadata generation."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "last_updated": "2025-01-01T12:00:00Z",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-                "area_id": "living_room",
-            },
-        }
-
-        metadata = await generate_entity_metadata(entity)
-        assert metadata["entity_id"] == "light.living_room"
-        assert metadata["domain"] == "light"
-        assert metadata["friendly_name"] == "Living Room Light"
-        assert metadata["area_id"] == "living_room"
-        assert "indexed_at" in metadata
+    async def test_metadata_carries_the_filters(self, index):
+        await index.sync(make_home())
+        meta = rows(index)["sensor.capteur_salon_temperature"]["metadata"]
+        assert meta["domain"] == "sensor"
+        assert meta["area_id"] == "salon"
+        assert meta["floor_id"] == "rdc"
+        assert meta["fingerprint"]
 
     @pytest.mark.asyncio
-    async def test_metadata_with_device(self):
-        """Test metadata generation with device info."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-                "device_id": "device_123",
-            },
-        }
-
-        mock_device = {"manufacturer": "Philips", "model": "Hue"}
-
-        with patch("app.core.vectordb.indexing.get_device_details", return_value=mock_device):
-            metadata = await generate_entity_metadata(entity)
-            assert metadata["manufacturer"] == "Philips"
-            assert metadata["model"] == "Hue"
+    async def test_second_sync_embeds_nothing(self, index):
+        await index.sync(make_home())
+        model = index.manager.embedding_model
+        model.calls.clear()
+        result = await index.sync(make_home())
+        assert result["added_or_updated"] == 0
+        assert model.calls == []
 
     @pytest.mark.asyncio
-    async def test_metadata_device_error(self):
-        """Test metadata generation when device info fails."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-                "device_id": "device_123",
-            },
-        }
+    async def test_only_what_changed_is_embedded_again(self, index):
+        await index.sync(make_home())
+        model = index.manager.embedding_model
+        model.calls.clear()
 
-        with patch(
-            "app.core.vectordb.indexing.get_device_details",
-            side_effect=Exception("Device not found"),
-        ):
-            metadata = await generate_entity_metadata(entity)
-            assert "manufacturer" not in metadata
-            assert "model" not in metadata
+        graph = make_home()
+        graph.entities["light.cuisine_01"].name = "Plafonnier cuisine"
+        result = await index.sync(graph)
 
-
-class TestIndexEntity:
-    """Test the index_entity function."""
-
-    @pytest.fixture
-    def mock_manager(self):
-        """Create a mock VectorDBManager."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=True)
-        manager.collection_exists = AsyncMock(return_value=True)
-        manager.add_vectors = AsyncMock()
-        manager.create_collection = AsyncMock()
-        return manager
+        assert result["added_or_updated"] == 1
+        assert len(model.calls) == 1
+        assert "Plafonnier cuisine" in model.calls[0][0]
 
     @pytest.mark.asyncio
-    async def test_index_entity_success(self, mock_manager):
-        """Test successful entity indexing."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
-
-        with (
-            patch("app.core.vectordb.indexing.get_entity_state", return_value=entity),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
-        ):
-            result = await index_entity("light.living_room", mock_manager)
-            assert result["success"] is True
-            assert result["entity_id"] == "light.living_room"
-            assert "description" in result
-            mock_manager.add_vectors.assert_called_once()
+    async def test_moving_an_entity_to_another_area_updates_it(self, index):
+        await index.sync(make_home())
+        graph = make_home()
+        moved = graph.entities["light.cuisine_01"]
+        moved.area_id, moved.area_name = "salon", "Salon"
+        assert (await index.sync(graph))["added_or_updated"] == 1
+        assert rows(index)["light.cuisine_01"]["metadata"]["area_id"] == "salon"
 
     @pytest.mark.asyncio
-    async def test_index_entity_not_found(self, mock_manager):
-        """Test indexing when entity not found."""
-        with patch(
-            "app.core.vectordb.indexing.get_entity_state",
-            return_value={"error": "Entity not found"},
-        ):
-            result = await index_entity("light.nonexistent", mock_manager)
-            assert result["success"] is False
-            assert "error" in result
+    async def test_entities_that_no_longer_exist_are_removed(self, index):
+        await index.sync(make_home())
+        graph = make_home()
+        del graph.entities["camera.reolink_jardin"]
+        result = await index.sync(graph)
+        assert result["removed"] == 1
+        assert "camera.reolink_jardin" not in rows(index)
 
     @pytest.mark.asyncio
-    async def test_index_entity_vectordb_disabled(self):
-        """Test indexing when vector DB is disabled."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=False)
-
-        result = await index_entity("light.living_room", manager)
-        assert result["success"] is False
-        assert "disabled" in result["error"].lower()
+    async def test_changing_the_embedding_model_rebuilds_the_index(self, index):
+        await index.sync(make_home())
+        index.manager.embedding_model.name = "another-model"
+        result = await index.sync(make_home())
+        assert result["added_or_updated"] == result["total"]
+        metadata = index.manager.backend.collections[ENTITY_COLLECTION]["metadata"]
+        assert metadata["embedding_model"] == "another-model"
 
     @pytest.mark.asyncio
-    async def test_index_entity_creates_collection(self, mock_manager):
-        """Test that indexing creates collection if it doesn't exist."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
-
-        mock_manager.collection_exists = AsyncMock(return_value=False)
-        mock_manager.create_collection = AsyncMock()
-
-        with (
-            patch("app.core.vectordb.indexing.get_entity_state", return_value=entity),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
-        ):
-            await index_entity("light.living_room", mock_manager)
-            mock_manager.create_collection.assert_called_once()
+    async def test_embeds_in_batches(self, index):
+        with patch.object(indexing, "_EMBED_BATCH", 4):
+            await index.sync(make_home())
+        assert max(len(call) for call in index.manager.embedding_model.calls) == 4
 
 
-class TestIndexEntities:
-    """Test the index_entities function."""
-
-    @pytest.fixture
-    def mock_manager(self):
-        """Create a mock VectorDBManager."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=True)
-        manager.collection_exists = AsyncMock(return_value=True)
-        manager.add_vectors = AsyncMock()
-        manager.create_collection = AsyncMock()
-        return manager
+class TestQuery:
+    @pytest.mark.asyncio
+    async def test_closest_entities_first(self, index):
+        await index.sync(make_home())
+        found = await index.query("Reolink Jardin camera", limit=3)
+        assert found[0][0] == "camera.reolink_jardin"
+        assert all(0.0 <= similarity <= 1.0 for _, similarity in found)
 
     @pytest.mark.asyncio
-    async def test_index_entities_success(self, mock_manager):
-        """Test successful batch indexing."""
-        entity_ids = ["light.living_room", "sensor.temperature"]
-        entity1 = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {"friendly_name": "Living Room Light"},
-        }
-        entity2 = {
-            "entity_id": "sensor.temperature",
-            "state": "21.5",
-            "attributes": {"friendly_name": "Temperature"},
-        }
-
-        with (
-            patch("app.core.vectordb.indexing.get_entity_state", side_effect=[entity1, entity2]),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
-        ):
-            result = await index_entities(entity_ids, batch_size=10, manager=mock_manager)
-            assert result["total"] == 2
-            assert result["succeeded"] == 2
-            assert result["failed"] == 0
-            assert len(result["results"]) == 2
-
-    @pytest.mark.asyncio
-    async def test_index_entities_all(self, mock_manager):
-        """Test indexing all entities."""
-        entities = [
-            {"entity_id": "light.living_room"},
-            {"entity_id": "sensor.temperature"},
+    async def test_filter(self, index):
+        await index.sync(make_home())
+        found = await index.query("temperature", limit=10, where={"area_id": "gaia"})
+        assert [entity_id for entity_id, _ in found] == [
+            "sensor.temperature_sensor_chambre_gaia",
+            "cover.velux_gaia",
         ]
-        entity_data = {
-            "light.living_room": {
-                "entity_id": "light.living_room",
-                "state": "on",
-                "attributes": {"friendly_name": "Living Room Light"},
-            },
-            "sensor.temperature": {
-                "entity_id": "sensor.temperature",
-                "state": "21.5",
-                "attributes": {"friendly_name": "Temperature"},
-            },
-        }
 
-        def mock_get_entity_state(entity_id, **kwargs):
-            return entity_data.get(entity_id)
+    @pytest.mark.asyncio
+    async def test_a_perfect_match_is_kept(self, index):
+        """A distance of 0.0 used to be read as "no distance" and dropped."""
 
-        with (
-            patch("app.core.vectordb.indexing.get_entities", return_value=entities),
-            patch(
-                "app.core.vectordb.indexing.get_entity_state",
-                side_effect=mock_get_entity_state,
-            ),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
+        async def exact(**_):
+            return [{"id": "light.salon_spot_01", "distance": 0.0}, {"id": "x", "distance": None}]
+
+        index.manager.search_vectors = exact
+        assert await index.query("anything") == [("light.salon_spot_01", 1.0)]
+
+
+class TestBackgroundBuild:
+    @pytest.mark.asyncio
+    async def test_starts_in_the_background_and_becomes_ready(self, index):
+        graph = make_home()
+        assert not index.queryable()
+        index.ensure_started(graph)
+        assert index.state == "building"
+        await index.wait(5)
+        assert index.queryable()
+        assert index.status()["state"] == "ready"
+        assert index.status()["indexed"] == index.status()["total"] > 0
+
+    @pytest.mark.asyncio
+    async def test_same_graph_is_not_indexed_twice(self, index):
+        graph = make_home()
+        index.ensure_started(graph)
+        await index.wait(5)
+        task = index._task
+        index.ensure_started(graph)
+        assert index._task is task
+
+    @pytest.mark.asyncio
+    async def test_a_newer_graph_is_synced_while_queries_keep_working(self, index):
+        index.ensure_started(make_home())
+        await index.wait(5)
+        gate = asyncio.Event()
+        original = index.manager.embed_texts
+
+        async def slow(texts, kind="document"):
+            await gate.wait()
+            return await original(texts, kind)
+
+        index.manager.embed_texts = slow
+        newer = make_home()
+        newer.entities["light.cuisine_01"].name = "Plafonnier"
+        index.ensure_started(newer)
+        await asyncio.sleep(0)
+        assert index.queryable()  # the previous index still answers
+        gate.set()
+        await index.wait(5)
+        assert index.state == "ready"
+
+    @pytest.mark.asyncio
+    async def test_failure_is_reported_and_not_retried_on_the_same_graph(self, index):
+        async def broken(texts, kind="document"):
+            raise RuntimeError("model unavailable")
+
+        index.manager.embed_texts = broken
+        graph = make_home()
+        index.ensure_started(graph)
+        await index.wait(5)
+        assert index.state == "failed"
+        assert index.status()["error"] == "model unavailable"
+        assert not index.queryable()
+        task = index._task
+        index.ensure_started(graph)
+        assert index._task is task
+
+    @pytest.mark.asyncio
+    async def test_nothing_starts_when_vector_search_is_unavailable(self):
+        index = EntityIndex(MemoryManager())
+        with patch.object(
+            indexing, "vector_search_unavailable_reason", return_value="not installed"
         ):
-            result = await index_entities(manager=mock_manager)
-            assert result["total"] == 2
-            assert result["succeeded"] == 2
+            index.ensure_started(make_home())
+            assert index._task is None
+            assert index.status() == {"available": False, "reason": "not installed"}
+            assert await index.rebuild() == {"available": False, "reason": "not installed"}
 
     @pytest.mark.asyncio
-    async def test_index_entities_with_failures(self, mock_manager):
-        """Test batch indexing with some failures."""
-        entity_ids = ["light.living_room", "sensor.nonexistent"]
-        entity1 = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {"friendly_name": "Living Room Light"},
-        }
+    async def test_rebuild_starts_from_nothing(self, index):
+        graph = make_home()
+        await index.sync(graph)
+        rows(index)["ghost.entity"] = {"vector": [0.0] * 96, "metadata": {}}
+        with patch.object(indexing, "get_home_graph", return_value=graph):
+            status = await index.rebuild()
+        assert status["state"] == "ready"
+        assert "ghost.entity" not in rows(index)
 
+
+class TestAvailability:
+    def test_disabled(self, monkeypatch):
+        monkeypatch.setenv("HASS_MCP_VECTOR_DB_ENABLED", "false")
+        from app.core.vectordb.config import VectorDBConfig
+
+        with patch.object(indexing, "get_vectordb_config", return_value=VectorDBConfig()):
+            assert "disabled" in indexing.vector_search_unavailable_reason()
+
+    def _config(self, **values):
+        from unittest.mock import MagicMock
+
+        config = MagicMock()
+        config.is_enabled.return_value = True
+        config.get_backend.return_value = values.get("backend", "chroma")
+        config.get_embedding_model.return_value = values.get("provider", "sentence-transformers")
+        config.get_openai_api_key.return_value = values.get("key")
+        return patch.object(indexing, "get_vectordb_config", return_value=config)
+
+    def test_missing_package_is_named(self):
         with (
-            patch(
-                "app.core.vectordb.indexing.get_entity_state",
-                side_effect=[entity1, {"error": "Entity not found"}],
-            ),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
+            self._config(),
+            patch.object(indexing.importlib.util, "find_spec", return_value=None),
         ):
-            result = await index_entities(entity_ids, manager=mock_manager)
-            assert result["total"] == 2
-            assert result["succeeded"] == 1
-            assert result["failed"] == 1
+            assert "'chromadb' package is not installed" in (
+                indexing.vector_search_unavailable_reason()
+            )
 
+    def test_unimplemented_backend(self):
+        with self._config(backend="qdrant"):
+            assert "not implemented" in indexing.vector_search_unavailable_reason()
 
-class TestUpdateEntityIndex:
-    """Test the update_entity_index function."""
-
-    @pytest.fixture
-    def mock_manager(self):
-        """Create a mock VectorDBManager."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=True)
-        manager.collection_exists = AsyncMock(return_value=True)
-        manager.add_vectors = AsyncMock()
-        manager.create_collection = AsyncMock()
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_update_entity_index(self, mock_manager):
-        """Test updating entity index."""
-        entity = {
-            "entity_id": "light.living_room",
-            "state": "on",
-            "attributes": {
-                "friendly_name": "Living Room Light",
-            },
-        }
-
+    def test_missing_api_key(self):
         with (
-            patch("app.core.vectordb.indexing.get_entity_state", return_value=entity),
-            patch("app.core.vectordb.indexing.get_area_name", return_value=None),
-            patch("app.core.vectordb.indexing.get_device_details", return_value=None),
+            self._config(provider="openai"),
+            patch.object(indexing.importlib.util, "find_spec", return_value=object()),
         ):
-            result = await update_entity_index("light.living_room", mock_manager)
-            assert result["success"] is True
-            mock_manager.add_vectors.assert_called_once()
+            assert "HASS_MCP_OPENAI_API_KEY" in indexing.vector_search_unavailable_reason()
 
-
-class TestRemoveEntityFromIndex:
-    """Test the remove_entity_from_index function."""
-
-    @pytest.fixture
-    def mock_manager(self):
-        """Create a mock VectorDBManager."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=True)
-        manager.delete_vectors = AsyncMock()
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_remove_entity_success(self, mock_manager):
-        """Test successful entity removal."""
-        result = await remove_entity_from_index("light.living_room", mock_manager)
-        assert result["success"] is True
-        assert result["entity_id"] == "light.living_room"
-        mock_manager.delete_vectors.assert_called_once_with("entities", ["light.living_room"])
-
-    @pytest.mark.asyncio
-    async def test_remove_entity_vectordb_disabled(self):
-        """Test removal when vector DB is disabled."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=False)
-
-        result = await remove_entity_from_index("light.living_room", manager)
-        assert result["success"] is False
-        assert "disabled" in result["error"].lower()
-
-
-class TestGetIndexingStatus:
-    """Test the get_indexing_status function."""
-
-    @pytest.fixture
-    def mock_manager(self):
-        """Create a mock VectorDBManager."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=True)
-        manager.collection_exists = AsyncMock(return_value=True)
-        manager.get_collection_stats = AsyncMock(
-            return_value={"count": 10, "dimensions": 384, "metadata": {}}
-        )
-        return manager
-
-    @pytest.mark.asyncio
-    async def test_get_indexing_status_success(self, mock_manager):
-        """Test getting indexing status."""
-        status = await get_indexing_status(mock_manager)
-        assert status["collection_exists"] is True
-        assert status["total_entities"] == 10
-        assert status["dimensions"] == 384
-
-    @pytest.mark.asyncio
-    async def test_get_indexing_status_no_collection(self, mock_manager):
-        """Test getting status when collection doesn't exist."""
-        mock_manager.collection_exists = AsyncMock(return_value=False)
-
-        status = await get_indexing_status(mock_manager)
-        assert status["collection_exists"] is False
-        assert status["total_entities"] == 0
-
-    @pytest.mark.asyncio
-    async def test_get_indexing_status_vectordb_disabled(self):
-        """Test getting status when vector DB is disabled."""
-        manager = MagicMock(spec=VectorDBManager)
-        manager.config = MagicMock()
-        manager.config.is_enabled = MagicMock(return_value=False)
-
-        status = await get_indexing_status(manager)
-        assert status["collection_exists"] is False
-        assert "error" in status
+    def test_available(self):
+        with (
+            self._config(),
+            patch.object(indexing.importlib.util, "find_spec", return_value=object()),
+        ):
+            assert indexing.vector_search_unavailable_reason() is None

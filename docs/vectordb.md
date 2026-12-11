@@ -1,5 +1,10 @@
 # Vector DB Core Infrastructure
 
+!!! note
+    This page describes the internals of the optional vector index. To use entity
+    search, read [Home Graph and Entity Search](home-search.md) first: search works
+    without the vector index.
+
 Hass-MCP includes a comprehensive vector database infrastructure for semantic search capabilities. This enables natural language understanding and semantic entity discovery.
 
 ## Overview
@@ -100,7 +105,7 @@ export HASS_MCP_VECTOR_DB_ENABLED=true
 # Embedding model type (default: sentence-transformers)
 export HASS_MCP_EMBEDDING_MODEL=sentence-transformers  # Options: sentence-transformers, openai, cohere
 
-# Model name for sentence-transformers (default: all-MiniLM-L6-v2)
+# Model name for sentence-transformers (default: paraphrase-multilingual-MiniLM-L12-v2)
 export HASS_MCP_EMBEDDING_MODEL_NAME=all-MiniLM-L6-v2
 
 # Embedding dimensions (default: 384)
@@ -110,7 +115,7 @@ export HASS_MCP_EMBEDDING_DIMENSIONS=384
 #### Chroma Configuration
 
 ```bash
-# Chroma database path (default: .vectordb)
+# Chroma database path (default: ~/.cache/hass-mcp/vectordb)
 export HASS_MCP_VECTOR_DB_PATH=.vectordb
 ```
 
@@ -160,7 +165,7 @@ export HASS_MCP_OPENAI_MODEL=text-embedding-3-small
 # Cohere API key (required for Cohere embeddings)
 export HASS_MCP_COHERE_API_KEY=your_api_key
 
-# Cohere model name (default: embed-english-v3.0)
+# Cohere model name (default: embed-multilingual-v3.0)
 export HASS_MCP_COHERE_MODEL=embed-english-v3.0
 ```
 
@@ -170,7 +175,7 @@ export HASS_MCP_COHERE_MODEL=embed-english-v3.0
 # Indexing batch size (default: 100)
 export HASS_MCP_INDEXING_BATCH_SIZE=100
 
-# Auto-index on startup (default: false)
+# Build the index in the background on first search (default: true)
 export HASS_MCP_INDEXING_AUTO_INDEX=false
 
 # Update index on entity changes (default: true)
@@ -179,10 +184,10 @@ export HASS_MCP_INDEXING_UPDATE_ON_CHANGE=true
 # Search default limit (default: 10)
 export HASS_MCP_SEARCH_DEFAULT_LIMIT=10
 
-# Search similarity threshold (default: 0.7)
+# Search similarity threshold (default: 0.35)
 export HASS_MCP_SEARCH_SIMILARITY_THRESHOLD=0.7
 
-# Use hybrid search (default: false)
+# Use hybrid search (default: true)
 export HASS_MCP_SEARCH_HYBRID_SEARCH=false
 ```
 
@@ -613,77 +618,6 @@ results = await semantic_search(
 For more details, see the [Query Intent Classification Guide](vectordb-classification.md).
 
 ## Query History and Learning
-
-### Learning from User Patterns
-
-The query history and learning module stores query history and learns from user patterns:
-
-```python
-from app.core.vectordb.history import store_query_history, boost_entity_ranking
-from app.core.vectordb.search import semantic_search
-
-# Perform semantic search
-results = await semantic_search("living room lights")
-
-# Boost results based on popularity
-boosted_results = await boost_entity_ranking(results)
-
-# Store query history
-await store_query_history(
-    query="living room lights",
-    results=boosted_results,
-    selected_entity_id=boosted_results[0]["entity_id"] if boosted_results else None,
-)
-```
-
-### Query Statistics
-
-Get insights into query patterns:
-
-```python
-from app.core.vectordb.history import get_query_statistics
-
-# Get statistics for the last 30 days
-stats = await get_query_statistics(days=30)
-
-print(stats["total_queries"])  # Total number of queries
-print(stats["most_common_queries"])  # Most common queries
-print(stats["most_selected_entities"])  # Most selected entities
-```
-
-For more details, see the [Query History and Learning Guide](vectordb-history.md).
-
-## Entity Relationship Graph
-
-### Understanding Entity Relationships
-
-The entity relationship graph module builds and maintains entity relationships:
-
-```python
-from app.core.vectordb.relationships import build_relationship_graph, get_entities_in_area
-
-# Build relationship graph
-result = await build_relationship_graph()
-
-# Get entities in an area
-entities = await get_entities_in_area("living_room")
-```
-
-### Relationship Queries
-
-Find entities by relationship type:
-
-```python
-from app.core.vectordb.relationships import get_related_entities
-
-# Get related entities
-related = await get_related_entities("light.living_room")
-
-for entity_info in related:
-    print(f"{entity_info['entity_id']} via {entity_info['relationship_type']}")
-```
-
-For more details, see the [Entity Relationship Graph Guide](vectordb-relationships.md).
 
 ## Enhanced Entity Search Tool
 
