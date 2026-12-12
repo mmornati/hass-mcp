@@ -187,7 +187,10 @@ STOPWORDS = frozenset(
 )
 
 # A concept is a kind of entity. ``terms`` are the words people use for it; an entity
-# belongs to the concept through its domain or its device class.
+# belongs to the concept through its domain or its device class. A device class can be
+# limited to one domain as ``"domain/class"``: Home Assistant gives some classes a
+# different meaning per domain (``moisture`` is a humidity level on a sensor, and
+# "wet or dry", a leak, on a binary sensor).
 CONCEPTS: dict[str, dict[str, Sequence[str]]] = {
     "light": {
         "terms": [
@@ -257,7 +260,7 @@ CONCEPTS: dict[str, dict[str, Sequence[str]]] = {
     "humidity": {
         "terms": ["humidite", "humidity", "umidita", "hygrometrie"],
         "domains": ("humidifier",),
-        "device_classes": ("humidity", "moisture"),
+        "device_classes": ("humidity", "sensor/moisture"),
     },
     "motion": {
         "terms": [
@@ -381,7 +384,7 @@ CONCEPTS: dict[str, dict[str, Sequence[str]]] = {
     "leak": {
         "terms": ["fuite", "leak", "inondation"],
         "domains": (),
-        "device_classes": ("moisture",),
+        "device_classes": ("binary_sensor/moisture",),
     },
     "air_quality": {
         "terms": ["co2", "qualite", "air", "pm25", "cov", "voc"],
@@ -580,10 +583,13 @@ def concepts_for(term: str) -> list[str]:
 def concepts_of(entity: EntityNode) -> set[str]:
     """Concepts an entity belongs to, from its domain and device class."""
     found = set()
+    classes = (
+        {entity.device_class, f"{entity.domain}/{entity.device_class}"}
+        if entity.device_class
+        else set()
+    )
     for concept, definition in CONCEPTS.items():
-        if entity.domain in definition["domains"] or (
-            entity.device_class and entity.device_class in definition["device_classes"]
-        ):
+        if entity.domain in definition["domains"] or classes & set(definition["device_classes"]):
             found.add(concept)
     return found
 

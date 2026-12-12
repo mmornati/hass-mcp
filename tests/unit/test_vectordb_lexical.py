@@ -5,6 +5,7 @@ import pytest
 from app.core.vectordb.lexical import (
     LexicalIndex,
     concepts_for,
+    concepts_of,
     describe_entity,
     fold,
     query_terms,
@@ -148,3 +149,33 @@ class TestDescribeEntity:
         graph = make_home()
         entity = graph.entities["light.salon_spot_01"]
         assert describe_entity(entity) == describe_entity(make_home().entities[entity.entity_id])
+
+
+class TestDomainScopedDeviceClasses:
+    """``moisture`` means a humidity level on a sensor and a leak on a binary sensor."""
+
+    @staticmethod
+    def entity(domain: str, device_class: str | None):
+        from dataclasses import replace
+
+        base = next(iter(make_home().entities.values()))
+        return replace(
+            base, entity_id=f"{domain}.cellar_probe", domain=domain, device_class=device_class
+        )
+
+    def test_binary_moisture_is_a_leak_not_humidity(self):
+        found = concepts_of(self.entity("binary_sensor", "moisture"))
+        assert "leak" in found
+        assert "humidity" not in found
+
+    def test_sensor_moisture_is_humidity_not_a_leak(self):
+        found = concepts_of(self.entity("sensor", "moisture"))
+        assert "humidity" in found
+        assert "leak" not in found
+
+    def test_unscoped_classes_still_match_in_any_domain(self):
+        assert "humidity" in concepts_of(self.entity("sensor", "humidity"))
+        assert "opening" in concepts_of(self.entity("binary_sensor", "window"))
+
+    def test_no_device_class_matches_by_domain_only(self):
+        assert concepts_of(self.entity("light", None)) == {"light"}
