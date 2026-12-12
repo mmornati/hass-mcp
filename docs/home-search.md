@@ -89,7 +89,10 @@ answer also says which engine produced it: `words`, `words+vectors` or `vectors`
 - **Kinds of things**, in French, English and Italian: "lumière", "lampe", "light" and
   "luce" all designate the `light` domain; "température" designates sensors with the
   temperature device class; "prise" and "plug" designate outlets, and so on for covers,
-  heating, motion, doors and windows, power, energy, cameras, locks and more.
+  heating, motion, doors and windows, power, energy, cameras, locks and more. A device
+  class keeps the meaning Home Assistant gives it in each domain: `moisture` is a
+  humidity level on a sensor and a leak ("wet or dry") on a binary sensor, so "humidité
+  de la cave" finds the humidity sensor and "fuite" finds the leak detector.
 - **Rooms across languages**: "living room", "salon" and "soggiorno"; "kitchen" and
   "cuisine"; "upstairs" and "étage"; "washing machine" and "lave-linge".
 - **Filler words**: "allume la lumière de la cuisine" searches "lumière cuisine".
