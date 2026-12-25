@@ -42,7 +42,7 @@ async def get_scripts() -> list[dict[str, Any]]:
         ]
     """
     # Scripts can be retrieved via states API
-    script_entities = await get_entities(domain="script")
+    script_entities = await get_entities(domain="script", limit=0)
 
     # Check if we got an error response
     if isinstance(script_entities, dict) and "error" in script_entities:

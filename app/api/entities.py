@@ -164,7 +164,7 @@ async def get_entities(
         domain: Optional domain to filter entities by (e.g., 'light', 'switch')
         search_query: Optional case-insensitive search term to filter by entity_id,
                      friendly_name or other attributes
-        limit: Maximum number of entities to return (default: 100)
+        limit: Maximum number of entities to return (default: 100, 0 = all)
         fields: Optional list of specific fields to include in each entity
         lean: If True (default), returns token-efficient versions with minimal fields
 
@@ -319,7 +319,7 @@ async def summarize_domain(domain: str, example_limit: int = 3) -> dict[str, Any
         - Review common_attributes to see important attributes
         - Use example_limit to control detail level
     """
-    entities = await get_entities(domain=domain)
+    entities = await get_entities(domain=domain, limit=0)
 
     # Check if we got an error response
     if isinstance(entities, dict) and "error" in entities:

@@ -169,7 +169,7 @@ async def get_domain_statistics(domain: str, period_days: int = 7) -> dict[str, 
         - Consider using get_entity_statistics for individual entities
     """
     # Get all entities in domain
-    entities = await get_entities(domain=domain, lean=True)
+    entities = await get_entities(domain=domain, limit=0, lean=True)
 
     # Check for errors
     if isinstance(entities, dict) and "error" in entities:

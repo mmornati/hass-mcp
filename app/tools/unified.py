@@ -153,7 +153,7 @@ async def list_items(
     domain: str | None = None,
     search_query: str | None = None,
     limit: int = 100,
-) -> list[dict[str, Any]]:
+) -> list[dict[str, Any]] | dict[str, Any]:
     """
     List items of a specific type (automations, scripts, scenes, areas, etc.).
 
@@ -182,7 +182,7 @@ async def list_items(
             - "group": List groups and their members
             - "todo_list": List to-do lists
             - "camera": List cameras
-            - "hacs_repository": List installed HACS repositories (domain = category)
+            - "hacs_repository": List installed Marketplace/HACS repositories (domain = category)
             - "assist_pipeline": List Assist (voice) pipelines
             - "label": List all labels
             - "floor": List all floors

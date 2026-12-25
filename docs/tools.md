@@ -140,7 +140,7 @@ More: [Calendars](calendars.md).
 | `manage_dashboard` | :material-pencil-outline: | Save a dashboard's configuration, create or delete dashboards, manage custom cards |
 | `manage_addon` | :material-swap-horizontal: | Add-on state and logs. Writes: `start`, `stop`, `restart`, `update` |
 | `manage_updates` | :material-swap-horizontal: | Pending updates. Writes: `install`, `skip`, `clear_skipped` |
-| `manage_hacs` | :material-swap-horizontal: | HACS repositories. Writes: `download`, `add_repository`, `remove_repository` |
+| `manage_hacs` | :material-swap-horizontal: | Marketplace (or HACS) repositories. Writes: `download`, `add_repository`, `remove_repository` |
 | `get_camera_snapshot` | :material-eye-outline: | The current image of a camera |
 
 More: [Dashboards, Add-ons & Updates](dashboards-platform.md).

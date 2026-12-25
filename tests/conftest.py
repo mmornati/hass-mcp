@@ -329,3 +329,13 @@ def small_home():
     homegraph.reset_home_graph()
     reset_entity_index()
     search._lexical = None
+
+
+@pytest.fixture
+def before_marketplace(fake_ws):
+    """Home Assistant before 2026.11: it does not know the Marketplace commands."""
+    from app.api.hacs import COMMANDS
+    from app.core.websocket import HassWebSocketError
+
+    for command in COMMANDS:
+        fake_ws.results[command] = HassWebSocketError("Unknown command.", "unknown_command")

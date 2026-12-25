@@ -645,7 +645,10 @@ class TestCategoriesGroupsEnergy:
         assert await energy.validate_energy_preferences() == {"energy_sources": []}
 
 
+@pytest.mark.usefixtures("before_marketplace")
 class TestHacs:
+    """Home Assistant before 2026.11, with HACS as a custom integration."""
+
     REPOS = [
         {"id": "1", "full_name": "a/card", "name": "Card", "category": "plugin", "installed": True},
         {
@@ -662,7 +665,7 @@ class TestHacs:
     @pytest.mark.asyncio
     async def test_not_installed(self, ws):
         ws.results["hacs/info"] = HassWebSocketError("Unknown command.", "unknown_command")
-        assert "not installed" in (await platform.manage_hacs("info"))["error"]
+        assert "Neither the Marketplace nor HACS" in (await platform.manage_hacs("info"))["error"]
 
     @pytest.mark.asyncio
     async def test_list(self, ws):
@@ -686,6 +689,49 @@ class TestHacs:
         assert ws.sent("hacs/repository/download") == [{"repository": "1", "version": "2.0"}]
         assert "repository_id" in (await platform.manage_hacs("download"))["error"]
         assert "Invalid action" in (await platform.manage_hacs("explode"))["error"]
+
+
+class TestMarketplace:
+    """Home Assistant 2026.11 and later: the Marketplace replaces HACS."""
+
+    @pytest.mark.asyncio
+    async def test_reads(self, ws):
+        ws.results["marketplace/info"] = {"version": "2026.12.3"}
+        ws.results["marketplace/repositories/list"] = TestHacs.REPOS
+        ws.results["marketplace/repository/info"] = {"id": "1"}
+        assert (await platform.manage_hacs("info"))["version"] == "2026.12.3"
+        assert (await platform.manage_hacs("list"))["total"] == 2
+        assert await platform.manage_hacs("repository", "1") == {"id": "1"}
+        assert len(await unified.list_items("hacs_repository")) == 2
+        assert ws.sent("hacs/repositories/list") == []
+
+    @pytest.mark.asyncio
+    async def test_writes_use_the_renamed_commands(self, ws):
+        for command in ("repository/install", "repository/uninstall", "repositories/add"):
+            ws.results[f"marketplace/{command}"] = None
+        await platform.manage_hacs("download", "1", version="2.0")
+        await platform.manage_hacs("remove_repository", "1")
+        await platform.manage_hacs("add_repository", "a/b", category="plugin")
+        assert ws.sent("marketplace/repository/install") == [{"repository": "1", "version": "2.0"}]
+        assert ws.sent("marketplace/repository/uninstall") == [{"repository": "1"}]
+        assert ws.sent("marketplace/repositories/add") == [
+            {"repository": "a/b", "category": "plugin"}
+        ]
+
+    @pytest.mark.asyncio
+    async def test_other_errors_do_not_fall_back_to_hacs(self, ws):
+        ws.results["marketplace/repository/install"] = HassWebSocketError(
+            "Accept the warning first", "warning_not_accepted"
+        )
+        ws.results["hacs/repository/download"] = None
+        assert "warning" in (await platform.manage_hacs("download", "1"))["error"]
+        assert ws.sent("hacs/repository/download") == []
+
+    def test_read_only_mode(self):
+        for command in ("info", "repositories/list", "repository/info"):
+            assert readonly.is_safe_ws_command({"type": f"marketplace/{command}"})
+        for command in ("repository/install", "repository/uninstall", "repositories/add"):
+            assert not readonly.is_safe_ws_command({"type": f"marketplace/{command}"})
 
 
 class TestReadOnlyGuard:

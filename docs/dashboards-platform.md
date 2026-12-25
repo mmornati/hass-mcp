@@ -97,9 +97,10 @@ manage_item(action="create", item_type="group", item_id="kitchen_lights", config
 The statistic IDs in the energy configuration can be passed to
 [`get_history`](history-metrics.md) with `source="statistics"`.
 
-## HACS
+## Marketplace and HACS
 
-Only when HACS is installed.
+Home Assistant 2026.11 replaced HACS with the built-in Marketplace. `manage_hacs` uses the
+Marketplace when it is there, and HACS on older versions, only when it is installed.
 
 ```
 manage_hacs(action="list")                       # installed, pending upgrades first

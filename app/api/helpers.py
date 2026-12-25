@@ -78,12 +78,12 @@ async def list_helpers(helper_type: str | None = None) -> list[dict[str, Any]]:
     if helper_type:
         # Filter by specific type
         if helper_type in HELPER_TYPES:
-            helpers = await get_entities(domain=helper_type, lean=True)
+            helpers = await get_entities(domain=helper_type, limit=0, lean=True)
             all_helpers.extend(helpers)
     else:
         # Get all helpers
         for helper_domain in HELPER_TYPES:
-            helpers = await get_entities(domain=helper_domain, lean=True)
+            helpers = await get_entities(domain=helper_domain, limit=0, lean=True)
             all_helpers.extend(helpers)
 
     # Format helper information

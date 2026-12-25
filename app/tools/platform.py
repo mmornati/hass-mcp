@@ -232,11 +232,12 @@ async def manage_hacs(
     limit: int = 50,
 ) -> dict[str, Any]:
     """
-    Work with HACS, the community store (only when HACS is installed).
+    Work with the Marketplace, the community store built into Home Assistant since
+    2026.11, or with HACS on older versions (only when HACS is installed).
 
     Args:
         action: One of:
-            - "info": State of HACS
+            - "info": State of the Marketplace or HACS
             - "list": Repositories; installed ones by default, those with a pending
               upgrade first
             - "repository": Details of one repository (repository_id)
@@ -244,8 +245,7 @@ async def manage_hacs(
               version). An integration needs a restart afterwards.
             - "add_repository": Add a custom repository (repository_id = "owner/name"
               on GitHub; category)
-            - "remove_repository": Remove a repository and what it installed
-              (repository_id)
+            - "remove_repository": Uninstall a repository (repository_id)
         repository_id: The numeric ID of the repository, from "list"; "owner/name" for
             "add_repository".
         category: For "list": "integration", "plugin", "theme", "template",

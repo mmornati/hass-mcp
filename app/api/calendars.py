@@ -65,7 +65,7 @@ async def list_calendars() -> list[dict[str, Any]]:
         logger.warning(
             f"Failed to use /api/calendars endpoint: {e}, falling back to entity listing"
         )
-        calendar_entities = await get_entities(domain="calendar", lean=True)
+        calendar_entities = await get_entities(domain="calendar", limit=0, lean=True)
 
         calendars = []
         for entity in calendar_entities:

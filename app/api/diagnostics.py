@@ -277,13 +277,15 @@ async def analyze_automation_conflicts() -> dict[str, Any]:
 
     Returns:
         Dictionary containing:
-        - total_automations: Total number of automations checked
+        - total_automations: Total number of automations
+        - analyzed_automations: Automations whose configuration could be read
         - conflicts: List of conflicts found
         - warnings: List of warnings
 
     Example response:
         {
             "total_automations": 10,
+            "analyzed_automations": 10,
             "conflicts": [
                 {
                     "entity_id": "light.living_room",
@@ -313,6 +315,7 @@ async def analyze_automation_conflicts() -> dict[str, Any]:
 
     conflicts: dict[str, Any] = {
         "total_automations": len(automations),
+        "analyzed_automations": 0,
         "conflicts": [],
         "warnings": [],
     }
@@ -336,15 +339,30 @@ async def analyze_automation_conflicts() -> dict[str, Any]:
         except Exception:  # nosec B112
             continue
 
+    conflicts["analyzed_automations"] = len(automation_configs)
+    unread = len(automations) - len(automation_configs)
+    if unread:
+        conflicts["warnings"].append(
+            f"{unread} automations were not analyzed: their configuration could not be read"
+        )
+
     # Check for opposing actions on same entities
     entity_actions: dict[str, list[dict[str, Any]]] = {}
     for automation_id, config in automation_configs.items():
-        actions = config.get("action", [])
-        for action in actions:
+        # Home Assistant 2024.10 renamed "action" to "actions" and "service" to "action"
+        actions = config.get("actions") or config.get("action") or []
+        for action in actions if isinstance(actions, list) else [actions]:
             if not isinstance(action, dict):
                 continue
-            service = action.get("service", "")
-            action_entity_id = action.get("entity_id")
+            service = action.get("action") or action.get("service") or ""
+            action_entity_id = next(
+                (
+                    source["entity_id"]
+                    for source in (action.get("target"), action.get("data"), action)
+                    if isinstance(source, dict) and source.get("entity_id")
+                ),
+                None,
+            )
 
             if not action_entity_id:
                 continue
@@ -371,11 +389,16 @@ async def analyze_automation_conflicts() -> dict[str, Any]:
         has_turn_on = any("turn_on" in service for service in services)
         has_turn_off = any("turn_off" in service for service in services)
         if has_turn_on and has_turn_off:
-            conflicting_automations = [
-                a["automation"]
-                for a in actions
-                if "turn_on" in a["service"] or "turn_off" in a["service"]
-            ]
+            conflicting_automations = list(
+                dict.fromkeys(
+                    a["automation"]
+                    for a in actions
+                    if "turn_on" in a["service"] or "turn_off" in a["service"]
+                )
+            )
+            # One automation that turns something on, then off, is not a conflict
+            if len(conflicting_automations) < 2:
+                continue
             conflicts["conflicts"].append(
                 {
                     "entity_id": eid,
