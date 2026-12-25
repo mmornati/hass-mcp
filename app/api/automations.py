@@ -14,6 +14,7 @@ from app.core import get_client
 from app.core.cache.decorator import cached, invalidate_cache
 from app.core.cache.ttl import TTL_LONG
 from app.core.decorators import handle_api_errors
+from app.core.websocket import HassWebSocketError, ws_command
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 async def get_automations() -> list[dict[str, Any]]:
     """Get a list of all automations from Home Assistant"""
     # Reuse the get_entities function with domain filtering
-    automation_entities = await get_entities(domain="automation")
+    automation_entities = await get_entities(domain="automation", limit=0)
 
     # Check if we got an error response
     if isinstance(automation_entities, dict) and "error" in automation_entities:
@@ -101,6 +102,18 @@ async def get_automation_config(automation_id: str) -> dict[str, Any]:
         f"{HA_URL}/api/config/automation/config/{automation_id}",
         headers=get_ha_headers(),
     )
+    if response.status_code == 404:
+        # That endpoint only knows automations.yaml, by unique ID. Home Assistant gives
+        # the configuration of any other automation by entity ID.
+        try:
+            result = await ws_command(
+                "automation/config",
+                entity_id=f"automation.{automation_id.removeprefix('automation.')}",
+            )
+            if result and result.get("config"):
+                return cast(dict[str, Any], result["config"])
+        except HassWebSocketError as e:
+            logger.debug("No configuration for automation.%s: %s", automation_id, e)
     response.raise_for_status()
     return cast(dict[str, Any], response.json())
 

@@ -44,7 +44,7 @@ async def get_scenes() -> list[dict[str, Any]]:
         Scenes capture the state of multiple entities at a point in time.
         Useful for creating lighting presets and room configurations.
     """
-    scene_entities = await get_entities(domain="scene")
+    scene_entities = await get_entities(domain="scene", limit=0)
 
     # Check if we got an error response
     if isinstance(scene_entities, dict) and "error" in scene_entities:

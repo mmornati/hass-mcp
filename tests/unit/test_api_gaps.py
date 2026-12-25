@@ -374,6 +374,7 @@ class TestEnergyAndHacs:
         assert "list" in (await energy.save_energy_preferences({"energy_sources": {}}))["error"]
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("before_marketplace")
     async def test_hacs_repositories(self, fake_ws):
         fake_ws.results["hacs/repositories/add"] = None
         fake_ws.results["hacs/repository/remove"] = None

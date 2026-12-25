@@ -74,7 +74,7 @@ async def list_notification_services() -> list[dict[str, Any]]:
         return notify_services
     except Exception:  # nosec B110
         # Fallback: try to get from entity states
-        notify_entities = await get_entities(domain="notify", lean=True)
+        notify_entities = await get_entities(domain="notify", limit=0, lean=True)
         return [{"entity_id": e.get("entity_id")} for e in notify_entities]
 
 

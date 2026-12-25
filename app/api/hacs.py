@@ -1,7 +1,8 @@
-"""HACS API module for hass-mcp.
+"""HACS and Marketplace API module for hass-mcp.
 
-HACS (Home Assistant Community Store) is a custom integration; these commands exist
-only when it is installed.
+Since Home Assistant 2026.11, HACS (Home Assistant Community Store) is built in as the
+Marketplace, with its own WebSocket commands. Older versions have HACS as a custom
+integration, whose commands exist only when it is installed.
 """
 
 import logging
@@ -14,7 +15,16 @@ from app.core.websocket import HassWebSocketError, ws_command
 logger = logging.getLogger(__name__)
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-NOT_INSTALLED = "HACS is not installed on this Home Assistant."
+NOT_INSTALLED = "Neither the Marketplace nor HACS is installed on this Home Assistant."
+# Marketplace command -> the HACS command that does the same.
+COMMANDS = {
+    "marketplace/info": "hacs/info",
+    "marketplace/repositories/list": "hacs/repositories/list",
+    "marketplace/repositories/add": "hacs/repositories/add",
+    "marketplace/repository/info": "hacs/repository/info",
+    "marketplace/repository/install": "hacs/repository/download",
+    "marketplace/repository/uninstall": "hacs/repository/remove",
+}
 CATEGORIES = ("integration", "plugin", "theme", "template", "appdaemon", "python_script")
 LIST_FIELDS = (
     "id",
@@ -30,19 +40,24 @@ LIST_FIELDS = (
 )
 
 
-async def _hacs(command: str, **payload: Any) -> Any:
-    try:
-        return await ws_command(command, **payload)
-    except HassWebSocketError as e:
-        if e.code == "unknown_command":
-            raise HassWebSocketError(NOT_INSTALLED, code="unknown_command") from e
-        raise
+async def _store(command: str, **payload: Any) -> Any:
+    """Send a Marketplace command, or its HACS equivalent before Home Assistant 2026.11.
+
+    An unknown command did nothing, so trying the other one is safe for writes too.
+    """
+    for name in (command, COMMANDS[command]):
+        try:
+            return await ws_command(name, **payload)
+        except HassWebSocketError as e:
+            if e.code != "unknown_command":
+                raise
+    raise HassWebSocketError(NOT_INSTALLED, code="unknown_command")
 
 
 @handle_api_errors
 async def get_hacs_info() -> dict[str, Any]:
-    """Get the state of HACS: version, stage, disabled reason, enabled categories."""
-    return await _hacs("hacs/info")
+    """Get the state of the Marketplace or HACS: version, stage, disabled reason, enabled categories."""
+    return await _store("marketplace/info")
 
 
 @handle_api_errors
@@ -52,7 +67,7 @@ async def list_repositories(
     search_query: str | None = None,
     limit: int = 50,
 ) -> dict[str, Any]:
-    """List HACS repositories.
+    """List Marketplace or HACS repositories.
 
     Args:
         category: "integration", "plugin", "theme"...
@@ -62,8 +77,8 @@ async def list_repositories(
     """
     if category and category not in CATEGORIES:
         return {"error": f"category must be one of {', '.join(CATEGORIES)}"}
-    repositories = await _hacs(
-        "hacs/repositories/list", categories=[category] if category else None
+    repositories = await _store(
+        "marketplace/repositories/list", categories=[category] if category else None
     )
     result = []
     for repo in repositories or []:
@@ -83,20 +98,20 @@ async def list_repositories(
 
 @handle_api_errors
 async def get_repository(repository_id: str) -> dict[str, Any]:
-    """Get the details of a HACS repository by its numeric ID."""
-    return await _hacs("hacs/repository/info", repository_id=str(repository_id))
+    """Get the details of a repository by its numeric ID."""
+    return await _store("marketplace/repository/info", repository_id=str(repository_id))
 
 
 @handle_api_errors
 async def download_repository(repository_id: str, version: str | None = None) -> dict[str, Any]:
-    """Install or update a HACS repository. Integrations need a restart afterwards."""
-    await _hacs("hacs/repository/download", repository=str(repository_id), version=version)
+    """Install or update a repository. Integrations need a restart afterwards."""
+    await _store("marketplace/repository/install", repository=str(repository_id), version=version)
     return {"status": "downloaded", "repository_id": str(repository_id), "version": version}
 
 
 @handle_api_errors
 async def add_repository(repository: str, category: str) -> dict[str, Any]:
-    """Add a custom repository to HACS.
+    """Add a custom repository to the Marketplace or HACS.
 
     Args:
         repository: "owner/name" on GitHub, or its URL.
@@ -107,12 +122,12 @@ async def add_repository(repository: str, category: str) -> dict[str, Any]:
     name = repository.removeprefix("https://github.com/").removesuffix(".git").strip("/")
     if not _REPOSITORY.match(name):
         return {"error": "repository must be 'owner/name' on GitHub"}
-    await _hacs("hacs/repositories/add", repository=name, category=category)
+    await _store("marketplace/repositories/add", repository=name, category=category)
     return {"status": "added", "repository": name, "category": category}
 
 
 @handle_api_errors
 async def remove_repository(repository_id: str) -> dict[str, Any]:
-    """Remove a repository from HACS, uninstalling what it installed."""
-    await _hacs("hacs/repository/remove", repository=str(repository_id))
+    """Uninstall a repository, removing what it installed."""
+    await _store("marketplace/repository/uninstall", repository=str(repository_id))
     return {"status": "removed", "repository_id": str(repository_id)}
