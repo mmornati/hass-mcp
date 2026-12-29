@@ -58,7 +58,10 @@ export VM_USERNAME=user VM_PASSWORD=secret   # or VM_TOKEN=...
 | `query` (default) | Values of an entity over a range, aggregated in buckets |
 | `compare` | Average, minimum and maximum over two periods, and the difference |
 | `fields` | Series available for an entity: `value` is the state, the others are numeric attributes |
-| `raw` | A MetricsQL / PromQL expression |
+| `search` | Series whose name, entity ID or friendly name contains some words, with their labels |
+| `instant` | One value per series at one moment (`end_time`, default now) |
+| `samples` | The points as recorded, from an `entity_id` or a selector in `query` |
+| `raw` | A MetricsQL / PromQL expression over a range, in buckets |
 
 Aggregations: `avg` (time-weighted), `min`, `max`, `last`, `first`, `median`, `count`,
 `change`, `increase`.
@@ -68,6 +71,12 @@ Aggregations: `avg` (time-weighted), `min`, `max`, `last`, `first`, `median`, `c
 - `get_metrics(entity_id="sensor.outdoor_temperature", start_time="1y", step="30d")`
 - `get_metrics(action="compare", entity_id="sensor.power", start_time="2025-11-01", end_time="2025-12-01", compare_start_time="2026-11-01", compare_end_time="2026-12-01")`
 - `get_metrics(action="fields", entity_id="climate.living_room")`
+
+`search`, `instant` and `samples` also reach series that are not Home Assistant entities:
+
+- `get_metrics(action="search", query="car")`
+- `get_metrics(action="instant", query='tlast_over_time(car_log_value{param="SOC"}[7d])')`
+- `get_metrics(action="samples", query='car_log_value{param="SOC"}', start_time="6h", changes_only=True)`
 
 ### How entities map to series
 
@@ -79,6 +88,9 @@ The server finds an entity by those two labels, so it works with any `measuremen
 
 - Answers hold at most `VM_MAX_POINTS` points (200 by default). A step that would return
   more is enlarged, and the answer says so.
+- `samples` covers the last 24 hours by default. It returns the most recent points, at most
+  `limit` per series (200) and 1000 in all, and refuses to read more than 200,000. With
+  `changes_only`, points that repeat the previous value are skipped.
 - Binary entities are stored as 1 and 0: their average is the share of time spent on.
 - Home Assistant writes on state changes only. `avg` and `median` carry the last value
   forward (up to 7 days) so they are weighted by time, not by number of changes.

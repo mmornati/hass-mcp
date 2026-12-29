@@ -1,5 +1,6 @@
 """Unit tests for the VictoriaMetrics backend and its tool."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs
@@ -38,6 +39,8 @@ class FakeVictoria:
         self.series = SERIES
         self.range_values = [[1000, "1.5"], [2000, "2.5"], [3000, "NaN"]]
         self.error: tuple[int, dict] | None = None
+        self.instant: dict | None = None
+        self.export: list[dict] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         params = {k: v[0] for k, v in parse_qs(request.url.query.decode()).items()}
@@ -49,6 +52,10 @@ class FakeVictoria:
         if request.url.path == "/api/v1/query_range":
             result = [{"metric": {"domain": "sensor"}, "values": self.range_values}]
             return httpx.Response(200, json={"status": "success", "data": {"result": result}})
+        if request.url.path == "/api/v1/export":
+            return httpx.Response(200, text="\n".join(json.dumps(i) for i in self.export))
+        if self.instant is not None:
+            return httpx.Response(200, json={"status": "success", "data": self.instant})
         query = params["query"]
         value = "20" if query.startswith("avg") else "10" if query.startswith("min") else "30"
         return httpx.Response(
@@ -230,6 +237,135 @@ class TestQuery:
         assert result["series_count"] == 1
         assert len(result["series"][0]["points"]) == 2
         assert victoria.queries("/api/v1/query_range")[0]["query"] == "count(up)"
+
+
+def _vector(*values):
+    return {
+        "resultType": "vector",
+        "result": [{"metric": {"param": str(i)}, "value": [1, v]} for i, v in enumerate(values)],
+    }
+
+
+class TestInstant:
+    @pytest.mark.asyncio
+    async def test_one_value_per_series(self, victoria):
+        victoria.instant = _vector("1.23456", "NaN", "3")
+        result = await get_metrics(action="instant", query="up", end_time="2026-12-29T10:00:00Z")
+        assert [v["value"] for v in result["values"]] == [1.235, 3.0]
+        assert result["time"] == "2026-12-29T10:00:00Z"
+        assert victoria.queries("/api/v1/query")[0]["time"] == "1798538400"
+
+    @pytest.mark.asyncio
+    async def test_scalar(self, victoria):
+        victoria.instant = {"resultType": "scalar", "result": [1, "2"]}
+        result = await metrics.query_instant("1+1")
+        assert result["values"] == [{"metric": {}, "value": 2.0}]
+
+    @pytest.mark.asyncio
+    async def test_a_range_is_refused(self, victoria):
+        victoria.instant = {
+            "resultType": "matrix",
+            "result": [{"metric": {}, "values": [[1, "2"]]}],
+        }
+        assert "samples" in (await get_metrics(action="instant", query="up[5m]"))["error"]
+
+    @pytest.mark.asyncio
+    async def test_many_series_are_cut(self, victoria):
+        victoria.instant = _vector(*["1"] * 250)
+        result = await metrics.query_instant("up")
+        assert len(result["values"]) == 200
+        assert "250 series matched" in result["note"]
+
+
+class TestSamples:
+    @pytest.mark.asyncio
+    async def test_blocks_of_a_series_are_merged(self, victoria):
+        soc = {"__name__": "car_log_value", "param": "SOC"}
+        victoria.instant = _vector("5")
+        victoria.export = [
+            {"metric": soc, "timestamps": [3000, 4000], "values": [60, 61]},
+            {"metric": soc, "timestamps": [1000, 2000, 3000], "values": [60, 60, 60]},
+            {"metric": {"param": "V"}, "timestamps": [1000], "values": [None]},
+        ]
+        result = await get_metrics(action="samples", query="car_log_value")
+        assert result["series_count"] == 1
+        series = result["series"][0]
+        assert (series["sample_count"], series["min"], series["max"]) == (4, 60.0, 61.0)
+        assert [p["value"] for p in series["points"]] == [60.0, 60.0, 60.0, 61.0]
+        assert "note" not in result
+
+        changes = await get_metrics(action="samples", query="car_log_value", changes_only=True)
+        assert [p["value"] for p in changes["series"][0]["points"]] == [60.0, 61.0]
+        assert changes["series"][0]["sample_count"] == 4
+
+    @pytest.mark.asyncio
+    async def test_the_last_points_are_kept(self, victoria):
+        victoria.instant = _vector("10")
+        victoria.export = [
+            {"metric": {}, "timestamps": [i * 1000 for i in range(10)], "values": list(range(10))}
+        ]
+        result = await metrics.read_samples("car", limit=2)
+        assert [p["value"] for p in result["series"][0]["points"]] == [8.0, 9.0]
+        assert "last 2 points" in result["note"]
+
+    @pytest.mark.asyncio
+    async def test_too_many_points_are_not_exported(self, victoria):
+        victoria.instant = _vector("200001")
+        result = await get_metrics(action="samples", query="car", start_time="1y")
+        assert "200001 points match" in result["error"]
+        assert victoria.queries("/api/v1/export") == []
+
+    @pytest.mark.asyncio
+    async def test_by_entity(self, victoria):
+        victoria.instant = _vector("0")
+        result = await get_metrics(action="samples", entity_id="sensor.outdoor")
+        assert result["series"] == []
+        assert 'entity_id="outdoor"' in victoria.queries("/api/v1/export")[0]["match[]"]
+        assert "entity_id is required" in (await get_metrics(action="samples"))["error"]
+
+
+class TestSearch:
+    @pytest.mark.asyncio
+    async def test_words_and_grouping(self, victoria):
+        victoria.series = [
+            {"__name__": "car_log_value", "db": "x", "param": "SPEED"},
+            {"__name__": "car_log_value", "db": "x", "param": "SOC"},
+        ]
+        result = await get_metrics(action="search", query="car lo.g")
+        assert result["metrics"] == [
+            {"name": "car_log_value", "series_count": 2, "labels": {"param": ["SOC", "SPEED"]}}
+        ]
+        sent = victoria.queries("/api/v1/series")[0]["match[]"]
+        assert sent == r'{__name__=~"(?i).*car.*lo\\.g.*"}'
+
+    @pytest.mark.asyncio
+    async def test_selector_is_sent_as_is(self, victoria):
+        await metrics.search_series('{job="car"}')
+        assert victoria.queries("/api/v1/series")[0]["match[]"] == '{job="car"}'
+
+    @pytest.mark.asyncio
+    async def test_long_lists_are_cut(self, victoria):
+        victoria.series = [{"__name__": f"m{i:03}", "param": "a"} for i in range(60)] + [
+            {"__name__": "m000", "param": f"p{i:03}"} for i in range(120)
+        ]
+        result = await metrics.search_series("m")
+        assert result["metric_count"] == 60
+        assert len(result["metrics"]) == 50
+        assert len(result["metrics"][0]["labels"]["param"]) == 100
+        assert "first 50 of 60" in result["note"]
+        assert "At most 100 values" in result["note"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("action", ["search", "instant", "samples"])
+    async def test_bad_times(self, victoria, action):
+        result = await get_metrics(action=action, query="car", end_time="soon")
+        assert "Invalid time" in result["error"]
+        assert victoria.requests == []
+
+    @pytest.mark.asyncio
+    async def test_query_is_required(self, victoria):
+        for action in ("search", "instant", "raw"):
+            assert "query is required" in (await get_metrics(action=action))["error"]
 
 
 class TestTransport:
