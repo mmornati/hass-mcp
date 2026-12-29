@@ -37,6 +37,16 @@ NO_DATA = (
     "domains the InfluxDB integration exports, or excluded by its filters."
 )
 
+UNREACHABLE = (
+    "Cannot reach VictoriaMetrics at {url} from the hass-mcp process ({reason}). The query "
+    "itself is not the problem: do not retry it with a smaller range. Check that "
+    "VictoriaMetrics is running and that VM_URL is right. If the address answers from a "
+    "terminal on the same Mac, macOS is probably blocking the app that started hass-mcp: allow "
+    "it in System Settings > Privacy & Security > Local Network. Meanwhile, get_history with "
+    "source='history' (recent days) or source='statistics' (older data) reads from Home "
+    "Assistant instead."
+)
+
 # Aggregations offered to callers, mapped to MetricsQL rollup functions.
 AGGREGATIONS = {
     "avg": "avg_over_time",
@@ -102,7 +112,7 @@ async def _get_client() -> httpx.AsyncClient:
         elif config.VM_USERNAME:
             auth = httpx.BasicAuth(config.VM_USERNAME, config.VM_PASSWORD)
         _client = httpx.AsyncClient(
-            timeout=config.VM_TIMEOUT,
+            timeout=httpx.Timeout(config.VM_TIMEOUT, connect=config.VM_CONNECT_TIMEOUT),
             auth=auth,
             headers=headers,
             verify=config.get_ssl_verify_value(),
@@ -130,12 +140,15 @@ async def _get(path: str, params: dict[str, Any]) -> Any:
     client = await _get_client()
     try:
         response = await client.get(f"{config.VM_URL}{path}", params=params)
+    except (httpx.ConnectTimeout, httpx.ConnectError) as e:
+        reason = str(e) or "the connection timed out"
+        raise MetricsError(UNREACHABLE.format(url=_safe_url(), reason=reason)) from e
     except httpx.TimeoutException as e:
         raise MetricsError(
             "VictoriaMetrics did not answer in time. Narrow the time range or use a larger step."
         ) from e
     except httpx.RequestError as e:
-        raise MetricsError(f"Cannot reach VictoriaMetrics at {_safe_url()}: {e}") from e
+        raise MetricsError(f"The request to VictoriaMetrics at {_safe_url()} failed: {e}") from e
 
     try:
         body = response.json()

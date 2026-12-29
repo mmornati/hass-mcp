@@ -83,4 +83,7 @@ The server finds an entity by those two labels, so it works with any `measuremen
 - Home Assistant writes on state changes only. `avg` and `median` carry the last value
   forward (up to 7 days) so they are weighted by time, not by number of changes.
 - Only the domains and entities the InfluxDB integration exports are available.
+- "Cannot reach VictoriaMetrics" comes after 5 seconds (`VM_CONNECT_TIMEOUT`). If the address
+  answers from a terminal on the same Mac, allow the app that starts hass-mcp in System
+  Settings > Privacy & Security > Local Network.
 - VictoriaMetrics has no authentication by default. Keep its port on a trusted network.

@@ -40,6 +40,8 @@ Hass-MCP uses the following environment variables:
 - **`HASS_MCP_REDACT`**, **`HASS_MCP_REDACT_ALLOW`**, **`HASS_MCP_REDACT_LOCATION`**, **`HASS_MCP_TEMPLATES`**: Control what credentials the model can read (redaction is on by default). See [Protecting Secrets](security.md).
 - **`VM_URL`**: VictoriaMetrics URL for long-term data, e.g. `http://homeassistant.local:8428` (default: not set). See [History & Long-Term Data](history-metrics.md).
 - **`VM_USERNAME`** / **`VM_PASSWORD`** or **`VM_TOKEN`**: Optional VictoriaMetrics authentication.
+- **`VM_TIMEOUT`**: Seconds to wait for a VictoriaMetrics answer (default: `25`).
+- **`VM_CONNECT_TIMEOUT`**: Seconds to wait for the connection to VictoriaMetrics (default: `5`).
 - **`VM_MAX_POINTS`**: Largest number of points a metrics query returns (default: `200`).
 
 ### Cache Configuration Variables
