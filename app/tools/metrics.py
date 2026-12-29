@@ -7,7 +7,7 @@ from app.api import metrics
 
 logger = logging.getLogger(__name__)
 
-ACTIONS = ("query", "compare", "fields", "raw")
+ACTIONS = ("query", "compare", "fields", "raw", "instant", "samples", "search")
 
 
 async def get_metrics(
@@ -21,6 +21,8 @@ async def get_metrics(
     compare_start_time: str | None = None,
     compare_end_time: str | None = None,
     query: str | None = None,
+    limit: int = 200,
+    changes_only: bool = False,
 ) -> dict[str, Any]:
     """
     Query long-term data stored in VictoriaMetrics (years of history), when the Home
@@ -33,9 +35,16 @@ async def get_metrics(
               (period A = start_time..end_time, period B = compare_start_time..compare_end_time).
             - "fields": list the series available for an entity ("value" is the state,
               the others are numeric attributes such as "current_temperature").
-            - "raw": run a MetricsQL/PromQL expression (advanced).
-        entity_id: The entity ID (required except for "raw").
-        start_time: ISO date or look-back ("30d", "6m", "1y"). Default: 30 days ago.
+            - "search": find series by name, also those that are not Home Assistant
+              entities, with their labels. Start here when you do not know the name.
+            - "instant": one value per series at one moment (end_time, default now). Use it
+              for a last value, a count or a last timestamp.
+            - "samples": the points as recorded, without aggregation, most recent last.
+            - "raw": run a MetricsQL/PromQL expression over a range, in buckets (advanced).
+        entity_id: The entity ID (for "query", "compare", "fields", and "samples" when
+            query is not given).
+        start_time: ISO date or look-back ("30min", "30d", "6m", "1y"). Default: 30 days
+            ago; 24 hours for "samples"; 1 year for "search".
         end_time: ISO date or look-back. Default: now.
         aggregation: avg (time-weighted), min, max, last, first, median, count (number of
             recorded changes), change, increase (for counters such as energy).
@@ -43,7 +52,10 @@ async def get_metrics(
         field: "value" or an attribute name from action="fields".
         compare_start_time: Start of period B (action="compare").
         compare_end_time: End of period B (action="compare").
-        query: MetricsQL expression (action="raw").
+        query: For "raw" and "instant": a MetricsQL expression. For "samples": a series
+            selector. For "search": words of the name, or a selector.
+        limit: For "samples": points returned per series (at most 1000 over all series).
+        changes_only: For "samples": skip points that repeat the previous value.
 
     Returns:
         A dictionary with the points and a summary, or an "error" key.
@@ -54,6 +66,9 @@ async def get_metrics(
         action="compare", entity_id="sensor.power", start_time="2025-11-01",
             end_time="2025-12-01", compare_start_time="2026-11-01", compare_end_time="2026-12-01"
         action="fields", entity_id="climate.living_room"
+        action="search", query="car"
+        action="instant", query='tlast_over_time(car_log_value{param="SOC"}[7d])'
+        action="samples", query='car_log_value{param="SOC"}', start_time="6h", changes_only=true
 
     Note:
         Binary entities are stored as 1 (on) and 0 (off): their average is the share of
@@ -63,10 +78,16 @@ async def get_metrics(
         return {"error": f"Invalid action '{action}'. Valid: {', '.join(ACTIONS)}."}
 
     try:
-        if action == "raw":
+        if action in ("raw", "instant", "search"):
             if not query:
-                return {"error": "query is required for action='raw'."}
+                return {"error": f"query is required for action='{action}'."}
+            if action == "instant":
+                return await metrics.query_instant(query, end_time)
+            if action == "search":
+                return await metrics.search_series(query, start_time, end_time)
             return await metrics.query_raw(query, start_time, end_time, step)
+        if action == "samples" and query:
+            return await metrics.read_samples(query, start_time, end_time, limit, changes_only)
 
         if not entity_id:
             return {"error": f"entity_id is required for action='{action}'."}
@@ -75,6 +96,9 @@ async def get_metrics(
             if not info["fields"] and not info["text_fields"]:
                 return {"error": metrics.NO_DATA.format(entity_id=entity_id)}
             return info
+        if action == "samples":
+            selector, _ = await metrics.resolve_series(entity_id, field)
+            return await metrics.read_samples(selector, start_time, end_time, limit, changes_only)
         if action == "compare":
             if not (start_time and end_time and compare_start_time and compare_end_time):
                 return {

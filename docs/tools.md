@@ -83,7 +83,7 @@ More: [Automations](automations.md), [Scenes & Scripts](scenes-scripts.md),
 | Tool | | What it does |
 |------|---|--------------|
 | `get_history` | :material-eye-outline: | Past values of an entity, from minutes to years, read from the right source for the range |
-| `get_metrics` | :material-eye-outline: | Long-term data in VictoriaMetrics: query, compare two periods, list series |
+| `get_metrics` | :material-eye-outline: | Long-term data in VictoriaMetrics: query, compare two periods, find series, last values, recorded points |
 | `get_statistics` | :material-eye-outline: | Statistics for an entity or a domain, and usage patterns |
 | `get_logbook` | :material-eye-outline: | Logbook entries, filtered by entity, text or time |
 

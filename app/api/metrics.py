@@ -13,8 +13,10 @@ The entity is matched on its ``domain`` and ``entity_id`` labels, so this works 
 """
 
 import asyncio
+import json
 import logging
 import math
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -79,6 +81,13 @@ _NICE_STEPS = [
 # value is carried forward for at most this long.
 _CARRY_FORWARD = "7d"
 _MAX_RAW_SERIES = 20
+_MAX_INSTANT_SERIES = 200
+# Points read from VictoriaMetrics, and returned over all series, by read_samples.
+_MAX_EXPORTED_SAMPLES = 200_000
+_MAX_RETURNED_SAMPLES = 1000
+_MAX_FOUND_METRICS = 50
+_MAX_LABEL_VALUES = 100
+_REGEX_SPECIAL = re.compile(r"[\\.+*?()|\[\]{}^$]")
 
 _client: httpx.AsyncClient | None = None
 
@@ -129,8 +138,8 @@ async def cleanup_metrics_client() -> None:
         _client = None
 
 
-async def _get(path: str, params: dict[str, Any]) -> Any:
-    """Call a VictoriaMetrics query endpoint and return its ``data``.
+async def _request(path: str, params: dict[str, Any]) -> httpx.Response:
+    """Call a VictoriaMetrics endpoint and return its response.
 
     Raises:
         MetricsError: If VictoriaMetrics is not configured, unreachable or rejects the query.
@@ -150,11 +159,30 @@ async def _get(path: str, params: dict[str, Any]) -> Any:
     except httpx.RequestError as e:
         raise MetricsError(f"The request to VictoriaMetrics at {_safe_url()} failed: {e}") from e
 
+    if response.status_code >= 400:
+        detail = _json_body(response).get("error") or response.text[:300]
+        raise MetricsError(f"VictoriaMetrics rejected the query: {detail}")
+    return response
+
+
+def _json_body(response: httpx.Response) -> dict[str, Any]:
+    """Return the JSON object of a response, or an empty one."""
     try:
         body = response.json()
     except ValueError:
-        body = {}
-    if response.status_code >= 400 or body.get("status") == "error":
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+async def _get(path: str, params: dict[str, Any]) -> Any:
+    """Call a VictoriaMetrics query endpoint and return its ``data``.
+
+    Raises:
+        MetricsError: If VictoriaMetrics is not configured, unreachable or rejects the query.
+    """
+    response = await _request(path, params)
+    body = _json_body(response)
+    if body.get("status") == "error":
         detail = body.get("error") or response.text[:300]
         raise MetricsError(f"VictoriaMetrics rejected the query: {detail}")
     return body.get("data")
@@ -505,4 +533,227 @@ async def query_raw(
             f"{len(all_series)} series matched; only the first {_MAX_RAW_SERIES} are returned. "
             f"Narrow the selector or aggregate."
         )
+    return result
+
+
+async def query_instant(query: str, at: str | None = None) -> dict[str, Any]:
+    """Evaluate a MetricsQL / PromQL expression at one moment.
+
+    Args:
+        query: The expression.
+        at: ISO date or look-back. Default: now.
+
+    Returns:
+        Dictionary with one value per series.
+    """
+    try:
+        moment = parse_time(at)
+    except ValueError as e:
+        raise MetricsError(str(e)) from e
+    data = await _get(
+        "/api/v1/query", {"query": query, "time": int(moment.timestamp()), "nocache": 1}
+    )
+    found = (data or {}).get("result", [])
+    if (data or {}).get("resultType") == "scalar":
+        found = [{"metric": {}, "value": found}]
+    if any("values" in item for item in found):
+        raise MetricsError(
+            "The expression returns a range of samples, not one value per series. "
+            "Use action='samples' to read recorded points."
+        )
+    values = [
+        {"metric": item.get("metric", {}), "value": _round(float(item["value"][1]))}
+        for item in found
+        if math.isfinite(float(item["value"][1]))
+    ]
+    result: dict[str, Any] = {
+        "query": query,
+        "time": to_iso(moment),
+        "series_count": len(values),
+        "values": values[:_MAX_INSTANT_SERIES],
+    }
+    if len(values) > _MAX_INSTANT_SERIES:
+        result["note"] = (
+            f"{len(values)} series matched; only the first {_MAX_INSTANT_SERIES} are returned. "
+            f"Narrow the selector or aggregate."
+        )
+    return result
+
+
+def _without_repeats(points: list[tuple[int, float]]) -> list[tuple[int, float]]:
+    """Keep the first point and those whose value differs from the previous one."""
+    return [p for i, p in enumerate(points) if i == 0 or p[1] != points[i - 1][1]]
+
+
+async def read_samples(
+    selector: str,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    limit: int = 200,
+    changes_only: bool = False,
+) -> dict[str, Any]:
+    """Read the points as they were recorded, without aggregation.
+
+    Args:
+        selector: A series selector, e.g. ``car_log_value{param="SOC"}``.
+        start_time: ISO date or look-back. Default: 24 hours before the end.
+        end_time: ISO date or look-back. Default: now.
+        limit: Most recent points returned per series.
+        changes_only: Skip the points that repeat the previous value.
+
+    Returns:
+        Dictionary with, per series, the number of points, their range and the last ones.
+    """
+    try:
+        end = parse_time(end_time)
+        start = parse_time(start_time, default=end - timedelta(days=1))
+    except ValueError as e:
+        raise MetricsError(str(e)) from e
+    if start >= end:
+        raise MetricsError("start_time must be before end_time.")
+
+    # Count first: an export has no limit of its own.
+    window = max(int((end - start).total_seconds()), 1)
+    counted = await _get(
+        "/api/v1/query",
+        {
+            "query": f"sum(count_over_time({selector}[{window}s]))",
+            "time": int(end.timestamp()),
+            "nocache": 1,
+        },
+    )
+    counts = (counted or {}).get("result", [])
+    total = int(float(counts[0]["value"][1])) if counts else 0
+    if total > _MAX_EXPORTED_SAMPLES:
+        raise MetricsError(
+            f"{total} points match, more than the {_MAX_EXPORTED_SAMPLES} that can be read at "
+            "once. Narrow the time range or the selector, or use action='raw' for aggregates."
+        )
+
+    response = await _request(
+        "/api/v1/export",
+        {"match[]": selector, "start": int(start.timestamp()), "end": int(end.timestamp())},
+    )
+    # One JSON object per line; a series can be spread over several lines.
+    merged: dict[str, tuple[dict[str, str], dict[int, float]]] = {}
+    for line in response.text.splitlines():
+        if not line.strip():
+            continue
+        item = json.loads(line)
+        labels = item.get("metric", {})
+        _, by_time = merged.setdefault(json.dumps(labels, sort_keys=True), (labels, {}))
+        for ts, value in zip(item["timestamps"], item["values"], strict=True):
+            if isinstance(value, int | float) and math.isfinite(value):
+                by_time[ts] = float(value)
+
+    found = [(labels, sorted(by_time.items())) for labels, by_time in merged.values() if by_time]
+    shown = found[:_MAX_RAW_SERIES]
+    per_series = max(1, min(int(limit), _MAX_RETURNED_SAMPLES // max(len(shown), 1)))
+    series = []
+    truncated = False
+    for labels, points in shown:
+        values = [value for _, value in points]
+        kept = _without_repeats(points) if changes_only else points
+        truncated = truncated or len(kept) > per_series
+        series.append(
+            {
+                "metric": labels,
+                "sample_count": len(points),
+                "first_time": _ms_to_iso(points[0][0]),
+                "last_time": _ms_to_iso(points[-1][0]),
+                "min": _round(min(values)),
+                "max": _round(max(values)),
+                "points": [
+                    {"time": _ms_to_iso(ts), "value": _round(value)}
+                    for ts, value in kept[-per_series:]
+                ],
+            }
+        )
+    result: dict[str, Any] = {
+        "selector": selector,
+        "start_time": to_iso(start),
+        "end_time": to_iso(end),
+        "series_count": len(found),
+        "series": series,
+    }
+    notes = []
+    if len(found) > len(shown):
+        notes.append(f"Only the first {len(shown)} of {len(found)} series are returned.")
+    if truncated:
+        notes.append(f"Only the last {per_series} points of each series are returned.")
+    if notes:
+        result["note"] = " ".join(notes)
+    return result
+
+
+def _ms_to_iso(milliseconds: int) -> str:
+    """Format a VictoriaMetrics timestamp."""
+    return to_iso(datetime.fromtimestamp(milliseconds / 1000, UTC))
+
+
+async def search_series(
+    text: str, start_time: str | None = None, end_time: str | None = None
+) -> dict[str, Any]:
+    """Find series by name, including those that are not Home Assistant entities.
+
+    Args:
+        text: Words looked for, in order and ignoring case, in the metric name, the
+            entity ID and the friendly name; or a selector such as ``{job="car"}``.
+        start_time: Only series with data since then. Default: one year ago.
+        end_time: Only series with data before then. Default: now.
+
+    Returns:
+        Dictionary with the metric names and, for each, its labels and their values.
+    """
+    try:
+        end = parse_time(end_time)
+        start = parse_time(start_time, default=end - timedelta(days=365))
+    except ValueError as e:
+        raise MetricsError(str(e)) from e
+    if start >= end:
+        raise MetricsError("start_time must be before end_time.")
+    if "{" in text:
+        selectors = [text]
+    else:
+        words = [_REGEX_SPECIAL.sub(r"\\\g<0>", word) for word in text.split()]
+        pattern = _quote(f"(?i).*{'.*'.join(words)}.*")
+        selectors = [
+            f'{{{label}=~"{pattern}"}}' for label in ("__name__", "entity_id", "friendly_name")
+        ]
+    found = await _get(
+        "/api/v1/series",
+        {"match[]": selectors, "start": int(start.timestamp()), "end": int(end.timestamp())},
+    )
+    metrics: dict[str, dict[str, set[str]]] = {}
+    counts: dict[str, int] = {}
+    for item in found or []:
+        name = item.get("__name__", "")
+        counts[name] = counts.get(name, 0) + 1
+        labels = metrics.setdefault(name, {})
+        for key, value in item.items():
+            if key not in ("__name__", "db"):
+                labels.setdefault(key, set()).add(value)
+    names = sorted(metrics)
+    result: dict[str, Any] = {
+        "query": text,
+        "metric_count": len(names),
+        "metrics": [
+            {
+                "name": name,
+                "series_count": counts[name],
+                "labels": {
+                    key: sorted(values)[:_MAX_LABEL_VALUES]
+                    for key, values in sorted(metrics[name].items())
+                },
+            }
+            for name in names[:_MAX_FOUND_METRICS]
+        ],
+    }
+    notes = []
+    if len(names) > _MAX_FOUND_METRICS:
+        notes.append(f"Only the first {_MAX_FOUND_METRICS} of {len(names)} metrics are returned.")
+    if any(len(v) > _MAX_LABEL_VALUES for n in names for v in metrics[n].values()):
+        notes.append(f"At most {_MAX_LABEL_VALUES} values are listed per label.")
+    if notes:
+        result["note"] = " ".join(notes)
     return result

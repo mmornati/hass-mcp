@@ -240,6 +240,8 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
         await check("statistics 30d", get_history(sensor, "30d", source="statistics"))
         if metrics.is_configured():
             await check("metrics 1y", get_history(sensor, "1y", source="metrics"))
+            await check("metrics search", metrics.search_series(sensor.split(".")[1]))
+            await check("metrics instant", metrics.query_instant("count(up) or vector(1)"))
     # Find an automation that has run recently, to read one trace in full.
     for automation in automations[:15]:
         runs = await traces.list_traces(automation)
