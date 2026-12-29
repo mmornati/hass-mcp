@@ -1,6 +1,7 @@
 """Unit tests for output redaction."""
 
 import logging
+import time
 from unittest.mock import patch
 
 import pytest
@@ -180,6 +181,30 @@ class TestText:
     def test_own_token_never_appears(self):
         with patch("app.config.HA_TOKEN", "plain-long-lived-token-value"):
             assert redact("x plain-long-lived-token-value y") == f"x {REDACTED} y"
+
+    @pytest.mark.parametrize(
+        "seed",
+        [
+            "a.",
+            "token.",
+            "http://a:",
+            "-eyJaaaaaaaa",
+            "-----BEGIN PRIVATE KEY-----",
+        ],
+    )
+    def test_hostile_text_takes_linear_time(self, seed):
+        """Logs are written by others: a crafted line must not block the server."""
+        text = seed * (200_000 // len(seed))
+        started = time.perf_counter()
+        redact_text(text)
+        assert time.perf_counter() - started < 2
+
+    def test_unfinished_private_key_before_another_one(self):
+        begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+        text = redact_text(f"{begin}\nfirst\n{begin}\nsecond\n{end}\nready")
+        assert "first" not in text
+        assert "second" not in text
+        assert text.endswith("ready")
 
 
 class TestWiring:

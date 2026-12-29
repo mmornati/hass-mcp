@@ -195,11 +195,15 @@ def _is_code_value(value: Any) -> bool:
     return isinstance(value, str) and value.isdigit() and len(value) >= 3
 
 
+# These run on text written by others (logs), so each must take linear time: no pattern
+# starts with an open-ended repetition, or scans to the end of the text from every start.
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Private key blocks.
     (
         re.compile(
-            r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:(?!-----BEGIN [A-Z ]*PRIVATE KEY).)*?"
+            r"(?:-----END [A-Z ]*PRIVATE KEY-----|(?=-----BEGIN [A-Z ]*PRIVATE KEY))",
+            re.DOTALL,
         ),
         REDACTED,
     ),
@@ -207,11 +211,11 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}"), rf"\1 {REDACTED}"),
     # JSON Web Tokens (Home Assistant long-lived tokens are JWTs).
     (
-        re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+        re.compile(r"\beyJ[A-Za-z0-9_-]{8,1000}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
         REDACTED,
     ),
     # user:password@host in URLs.
-    (re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@\"']*:[^/\s@\"']+@"), rf"\1{REDACTED}@"),
+    (re.compile(r"(?i)(?<=[a-z0-9+.-])(://)[^/\s:@\"']*:[^/\s@\"']+@"), rf"\1{REDACTED}@"),
     # Signed or authenticated query parameters.
     (
         re.compile(
@@ -225,9 +229,9 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # NAME=value or name: value in free text (logs, YAML, environment dumps).
     (
         re.compile(
-            r"(?i)\b([A-Za-z0-9_.-]*(?:password|passwd|passphrase|secret|token|api[_-]?key|"
+            r"(?i)((?:password|passwd|passphrase|secret|token|api[_-]?key|"
             r"access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|"
-            r"private[_-]?key|webhook[_-]?id)[A-Za-z0-9_.-]*"
+            r"private[_-]?key|webhook[_-]?id)[A-Za-z0-9_.-]{0,100}"
             r"[\"']?\s*[=:]\s*[\"']?)(?!<redacted>)[^\s\"',;&}<]{3,}"
         ),
         rf"\1{REDACTED}",
