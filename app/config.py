@@ -42,7 +42,11 @@ VM_URL: str = os.environ.get("VM_URL", "").rstrip("/")
 VM_USERNAME: str = os.environ.get("VM_USERNAME", "")
 VM_PASSWORD: str = os.environ.get("VM_PASSWORD", "")
 VM_TOKEN: str = os.environ.get("VM_TOKEN", "")
-VM_TIMEOUT: float = float(os.environ.get("VM_TIMEOUT", "30"))
+# Below 30 seconds, where MCP clients and proxies often give up: the caller then gets our
+# message rather than theirs.
+VM_TIMEOUT: float = float(os.environ.get("VM_TIMEOUT", "25"))
+# Time allowed to open the connection. An unreachable host must fail fast.
+VM_CONNECT_TIMEOUT: float = float(os.environ.get("VM_CONNECT_TIMEOUT", "5"))
 # Largest number of points a metrics query returns per series.
 VM_MAX_POINTS: int = int(os.environ.get("VM_MAX_POINTS", "200"))
 

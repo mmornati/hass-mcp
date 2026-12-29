@@ -263,6 +263,58 @@ class TestTransport:
             await client.aclose()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("error", "reason"),
+        [
+            (httpx.ConnectError("All connection attempts failed"), "All connection attempts"),
+            (httpx.ConnectTimeout(""), "the connection timed out"),
+        ],
+    )
+    async def test_unreachable_host_says_what_to_check(self, error, reason):
+        def fail(request):
+            raise error
+
+        client = RealAsyncClient(transport=httpx.MockTransport(fail))
+        with (
+            patch("app.config.VM_URL", "http://vm:8428"),
+            patch.object(metrics, "_client", client),
+        ):
+            result = await get_metrics(action="raw", query="up")
+        await client.aclose()
+        message = result["error"]
+        assert "Cannot reach VictoriaMetrics at http://vm:8428" in message
+        assert reason in message
+        assert "Local Network" in message
+        assert "source='statistics'" in message
+        assert "Narrow the time range" not in message
+
+    @pytest.mark.asyncio
+    async def test_connection_lost_during_the_request(self):
+        def drop(request):
+            raise httpx.ReadError("connection reset")
+
+        client = RealAsyncClient(transport=httpx.MockTransport(drop))
+        with (
+            patch("app.config.VM_URL", "http://vm:8428"),
+            patch.object(metrics, "_client", client),
+            pytest.raises(MetricsError, match="failed: connection reset"),
+        ):
+            await metrics.query_raw("up")
+        await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_connection_timeout_is_shorter_than_the_answer_timeout(self):
+        with (
+            patch.object(metrics, "_client", None),
+            patch("app.config.VM_TIMEOUT", 25.0),
+            patch("app.config.VM_CONNECT_TIMEOUT", 5.0),
+        ):
+            await metrics._get_client()
+            timeout = httpx.AsyncClient.call_args.kwargs["timeout"]
+        assert timeout.connect == 5.0
+        assert timeout.read == 25.0
+
+    @pytest.mark.asyncio
     async def test_credentials_in_the_url_never_reach_error_messages(self):
         def refuse(request):
             raise httpx.ConnectError("refused")
