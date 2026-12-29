@@ -105,7 +105,14 @@ async def manage_dashboard(  # noqa: PLR0911
     }
 
 
-async def manage_addon(action: str, slug: str, lines: int = 100) -> dict[str, Any]:
+async def manage_addon(
+    action: str,
+    slug: str,
+    lines: int = 100,
+    search: str | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+) -> dict[str, Any]:
     """
     Inspect and control add-ons (Home Assistant OS and Supervised only). Use
     list_items(item_type="addon") to find the slugs.
@@ -113,20 +120,26 @@ async def manage_addon(action: str, slug: str, lines: int = 100) -> dict[str, An
     Args:
         action: One of:
             - "info": State, version, options, ports and resource use
-            - "logs": The last log lines
+            - "logs": The last log lines, or those of a period or matching a text
             - "start", "stop", "restart": Control the add-on
             - "update": Update the add-on to its latest version
         slug: The add-on slug, e.g. "core_mosquitto".
         lines: For "logs": number of lines from the end (default 100, at most 1000).
+        search: For "logs": keep the lines containing this text, ignoring case.
+            "error|warn" keeps the lines with either.
+        start_time: For "logs": ISO date (UTC unless it has an offset) or look-back
+            ("30min", "2h", "3d").
+        end_time: For "logs": end of the period, with start_time. Default: now.
 
     Examples:
         action="logs", slug="core_mosquitto", lines=50
+        action="logs", slug="core_mosquitto", search="error|disconnected", start_time="6h"
         action="restart", slug="a0d7b954_nodered"
     """
     if action == "info":
         return await supervisor.get_addon_info(slug)
     if action == "logs":
-        return await supervisor.get_addon_logs(slug, lines)
+        return await supervisor.get_addon_logs(slug, lines, search, start_time, end_time)
     if action in supervisor.ADDON_ACTIONS:
         return await supervisor.addon_action(slug, action)
     return {"error": "Invalid action. Valid: info, logs, start, stop, restart, update"}

@@ -4,6 +4,7 @@ The Supervisor is reached through Home Assistant's ``supervisor/api`` WebSocket 
 It only exists on Home Assistant OS and Supervised installations.
 """
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -11,6 +12,8 @@ from typing import Any
 from app.config import HA_URL, get_ha_headers
 from app.core import get_client
 from app.core.decorators import handle_api_errors
+from app.core.redact import is_enabled, redact_text
+from app.core.timeutil import parse_time
 from app.core.websocket import HassWebSocketError, ws_command
 
 logger = logging.getLogger(__name__)
@@ -35,6 +38,10 @@ _ASSIGNMENT = re.compile(
     r"^[A-Za-z0-9_.-]*(pass|secret|token|key|credential|auth)[A-Za-z0-9_.-]*=.+", re.IGNORECASE
 )
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
+MAX_LOG_LINES = 1000
+# Lines read when searching or reading a period, before they are filtered here.
+MAX_SCANNED_LINES = 20_000
+MAX_LINE_LENGTH = 500
 ADDON_LIST_FIELDS = (
     "slug",
     "name",
@@ -126,29 +133,91 @@ async def get_addon_info(slug: str) -> dict[str, Any]:
     return info
 
 
+def _log_range(lines: int, start_time: str | None, end_time: str | None, searching: bool) -> str:
+    """Build the Range header that selects log entries.
+
+    Without it the Supervisor answers with the last 100 lines, whatever was asked.
+
+    Raises:
+        ValueError: If the times cannot be read or do not form a range.
+    """
+    if start_time:
+        start = parse_time(start_time)
+        end = parse_time(end_time)
+        if start >= end:
+            raise ValueError("start_time must be before end_time.")
+        return f"realtime={int(start.timestamp())}:{int(end.timestamp())}:{MAX_SCANNED_LINES}"
+    if end_time:
+        raise ValueError("end_time needs a start_time.")
+    count = MAX_SCANNED_LINES if searching else lines
+    return f"entries=:-{count}:{count}"
+
+
+def _select_lines(text: str, lines: int, search: str | None) -> dict[str, Any]:
+    """Clean a log, then keep the last ``lines`` lines that match ``search``."""
+    # Before the search and the cut: a hidden credential must neither be found by
+    # searching for it, nor be shortened into something the redaction does not recognise.
+    text = _ANSI.sub("", text)
+    if is_enabled():
+        text = redact_text(text)
+    found = text.splitlines()
+    result: dict[str, Any] = {"scanned_lines": len(found)}
+    terms = [term.strip().lower() for term in (search or "").split("|") if term.strip()]
+    if terms:
+        found = [line for line in found if any(term in line.lower() for term in terms)]
+        result["matching_lines"] = len(found)
+    kept = [
+        line if len(line) <= MAX_LINE_LENGTH else f"{line[:MAX_LINE_LENGTH]}... [cut]"
+        for line in found[-lines:]
+    ]
+    return {**result, "lines": len(kept), "log": "\n".join(kept)}
+
+
 @handle_api_errors
-async def get_addon_logs(slug: str, lines: int = 100) -> dict[str, Any]:
-    """Get the last log lines of an add-on.
+async def get_addon_logs(
+    slug: str,
+    lines: int = 100,
+    search: str | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+) -> dict[str, Any]:
+    """Get log lines of an add-on.
 
     Args:
         slug: The add-on slug, e.g. "core_mosquitto".
         lines: Number of lines returned from the end (default 100, at most 1000).
+        search: Keep the lines containing this text, ignoring case; "a|b" means a or b.
+        start_time: ISO date or look-back ("2h", "3d"). Default: the most recent lines.
+        end_time: ISO date or look-back, with start_time. Default: now.
     """
     error = _check_slug(slug)
     if error:
         return {"error": error}
+    lines = max(1, min(int(lines), MAX_LOG_LINES))
+    try:
+        log_range = _log_range(lines, start_time, end_time, bool(search))
+    except ValueError as e:
+        return {"error": str(e)}
     client = await get_client()
     response = await client.get(
         f"{HA_URL}/api/hassio/addons/{slug}/logs",
-        headers={**get_ha_headers(), "Accept": "text/plain"},
-        timeout=30.0,
+        headers={**get_ha_headers(), "Accept": "text/plain", "Range": log_range},
+        timeout=25.0,
     )
     if response.status_code in (401, 403, 404):
         return {"error": f"Logs of add-on '{slug}' are not available ({response.status_code})."}
     response.raise_for_status()
-    all_lines = _ANSI.sub("", response.text).splitlines()
-    kept = all_lines[-max(1, min(lines, 1000)) :]
-    return {"slug": slug, "total_lines": len(all_lines), "lines": len(kept), "log": "\n".join(kept)}
+    # A full scan can be tens of megabytes: keep the event loop free.
+    result = await asyncio.to_thread(_select_lines, response.text, lines, search)
+    if result["scanned_lines"] >= MAX_SCANNED_LINES:
+        result["note"] = (
+            f"Only the first {MAX_SCANNED_LINES} lines after start_time were read: newer ones "
+            "are missing. Use a later start_time or an earlier end_time."
+            if start_time
+            else f"Only the last {MAX_SCANNED_LINES} lines were read. Use start_time and "
+            "end_time to search further back."
+        )
+    return {"slug": slug, **result}
 
 
 @handle_api_errors

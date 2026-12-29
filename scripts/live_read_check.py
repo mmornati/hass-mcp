@@ -279,6 +279,10 @@ async def main() -> int:  # noqa: PLR0915, PLR0912
         if started:
             await check("add-on details", supervisor.get_addon_info(started))
             await check("add-on logs", supervisor.get_addon_logs(started, 5))
+            await check(
+                "add-on log search",
+                supervisor.get_addon_logs(started, 5, search="error|info", start_time="1d"),
+            )
 
     await cleanup_websocket()
 

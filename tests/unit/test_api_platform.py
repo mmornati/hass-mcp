@@ -324,10 +324,67 @@ class TestSupervisor:
         with patch("app.api.supervisor.get_client", AsyncMock(return_value=client)):
             result = await supervisor.get_addon_logs("core_ssh", 3)
         assert result["log"] == "line 7\nline 8\nline 9"
-        assert result["total_lines"] == 10
+        assert result["scanned_lines"] == 10
+        # Without a Range header the Supervisor only sends the last 100 lines.
+        assert client.get.call_args.kwargs["headers"]["Range"] == "entries=:-3:3"
         assert client.get.call_args.args[0].endswith("/api/hassio/addons/core_ssh/logs")
         with patch("app.api.supervisor.get_client", AsyncMock(return_value=_http(403))):
             assert "not available" in (await supervisor.get_addon_logs("core_ssh"))["error"]
+
+    @pytest.mark.asyncio
+    async def test_addon_logs_search(self):
+        text = "INFO start\nERROR broker lost\nwarn: slow\nINFO " + "x" * 600
+        client = _http(text=text)
+        with patch("app.api.supervisor.get_client", AsyncMock(return_value=client)):
+            result = await platform.manage_addon("logs", "core_ssh", search="error| WARN")
+            assert result["log"] == "ERROR broker lost\nwarn: slow"
+            assert (result["scanned_lines"], result["matching_lines"]) == (4, 2)
+            assert client.get.call_args.kwargs["headers"]["Range"] == "entries=:-20000:20000"
+            long_line = (await supervisor.get_addon_logs("core_ssh", 1))["log"]
+        assert long_line.endswith("... [cut]")
+        assert len(long_line) < 520
+
+    @pytest.mark.asyncio
+    async def test_addon_logs_period(self):
+        client = _http(text="a\nb")
+        with patch("app.api.supervisor.get_client", AsyncMock(return_value=client)):
+            await supervisor.get_addon_logs(
+                "core_ssh", start_time="2026-12-29T10:00:00Z", end_time="2026-12-29T11:00:00Z"
+            )
+            headers = client.get.call_args.kwargs["headers"]
+            assert headers["Range"] == "realtime=1798538400:1798542000:20000"
+            client.get.reset_mock()
+            for period, message in (
+                ({"end_time": "1h"}, "needs a start_time"),
+                ({"start_time": "1h", "end_time": "2h"}, "must be before"),
+                ({"start_time": "yesterday"}, "Invalid time"),
+            ):
+                result = await supervisor.get_addon_logs("core_ssh", **period)
+                assert message in result["error"]
+            client.get.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_addon_logs_say_when_lines_are_missing(self):
+        client = _http(text="line\n" * 20)
+        with (
+            patch("app.api.supervisor.MAX_SCANNED_LINES", 20),
+            patch("app.api.supervisor.get_client", AsyncMock(return_value=client)),
+        ):
+            recent = await supervisor.get_addon_logs("core_ssh", search="line")
+            period = await supervisor.get_addon_logs("core_ssh", start_time="1h")
+        assert "last 20 lines" in recent["note"]
+        assert "newer ones are missing" in period["note"]
+
+    @pytest.mark.asyncio
+    async def test_addon_logs_search_cannot_find_a_hidden_credential(self):
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJhYmMifQ.c2lnbmF0dXJlLXZhbHVl"
+        client = _http(text=f"login with {token}\nready")
+        with patch("app.api.supervisor.get_client", AsyncMock(return_value=client)):
+            found = await supervisor.get_addon_logs("core_ssh", search=token[:12])
+            shown = await supervisor.get_addon_logs("core_ssh", search="login")
+        assert found["matching_lines"] == 0
+        assert token not in shown["log"]
+        assert "<redacted>" in shown["log"]
 
     @pytest.mark.asyncio
     async def test_manage_addon_tool(self, ws):

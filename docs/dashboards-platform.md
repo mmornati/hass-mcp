@@ -36,10 +36,15 @@ Home Assistant OS and Supervised installations only.
 list_items(item_type="addon")
 manage_addon(action="info", slug="core_mosquitto")
 manage_addon(action="logs", slug="core_mosquitto", lines=50)
+manage_addon(action="logs", slug="core_mosquitto", search="error|disconnected", start_time="6h")
 manage_addon(action="restart", slug="core_mosquitto")
 get_system_info(info_type="host")        # disk space, kernel, hardware
 get_system_info(info_type="resolution")  # what the Supervisor reports as unhealthy
 ```
+
+Logs return at most 1000 lines (`lines`), the most recent ones. `search` ignores case, and
+`a|b` matches either text. A search or a period reads up to 20,000 lines; the answer says
+when there were more. Lines are cut after 500 characters.
 
 `info_type` also accepts `supervisor`, `os`, `core` and `network`. Add-on options whose
 name looks like a credential (password, token, key...) are replaced by `<redacted>`.
