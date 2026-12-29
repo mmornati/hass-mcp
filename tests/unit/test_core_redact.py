@@ -199,6 +199,17 @@ class TestText:
         redact_text(text)
         assert time.perf_counter() - started < 2
 
+    @pytest.mark.parametrize(
+        ("prefix", "header_length"), [("", 20), ("", 20_000), ("Token: ", 20_000), ("id-", 900)]
+    )
+    def test_json_web_token_with_a_long_header(self, prefix, header_length):
+        """A header can carry a certificate chain."""
+        token = f"eyJ{'a' * header_length}.eyJpc3MiOiJhYmMi.c2lnbmF0dXJl"
+        text = redact_text(f"{prefix}{token} ready")
+        assert "aaaa" not in text
+        assert "c2lnbmF0dXJl" not in text
+        assert text.endswith("ready")
+
     def test_unfinished_private_key_before_another_one(self):
         begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
         text = redact_text(f"{begin}\nfirst\n{begin}\nsecond\n{end}\nready")
