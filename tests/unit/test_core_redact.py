@@ -1,6 +1,7 @@
 """Unit tests for output redaction."""
 
 import logging
+import time
 from unittest.mock import patch
 
 import pytest
@@ -180,6 +181,41 @@ class TestText:
     def test_own_token_never_appears(self):
         with patch("app.config.HA_TOKEN", "plain-long-lived-token-value"):
             assert redact("x plain-long-lived-token-value y") == f"x {REDACTED} y"
+
+    @pytest.mark.parametrize(
+        "seed",
+        [
+            "a.",
+            "token.",
+            "http://a:",
+            "-eyJaaaaaaaa",
+            "-----BEGIN PRIVATE KEY-----",
+        ],
+    )
+    def test_hostile_text_takes_linear_time(self, seed):
+        """Logs are written by others: a crafted line must not block the server."""
+        text = seed * (200_000 // len(seed))
+        started = time.perf_counter()
+        redact_text(text)
+        assert time.perf_counter() - started < 2
+
+    @pytest.mark.parametrize(
+        ("prefix", "header_length"), [("", 20), ("", 20_000), ("Token: ", 20_000), ("id-", 900)]
+    )
+    def test_json_web_token_with_a_long_header(self, prefix, header_length):
+        """A header can carry a certificate chain."""
+        token = f"eyJ{'a' * header_length}.eyJpc3MiOiJhYmMi.c2lnbmF0dXJl"
+        text = redact_text(f"{prefix}{token} ready")
+        assert "aaaa" not in text
+        assert "c2lnbmF0dXJl" not in text
+        assert text.endswith("ready")
+
+    def test_unfinished_private_key_before_another_one(self):
+        begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+        text = redact_text(f"{begin}\nfirst\n{begin}\nsecond\n{end}\nready")
+        assert "first" not in text
+        assert "second" not in text
+        assert text.endswith("ready")
 
 
 class TestWiring:
